@@ -24,6 +24,11 @@
   --outline: rgba(255, 255, 255, 0.1);
   --shadow: 0 12px 40px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(0, 0, 0, 0.6);
   --spring: cubic-bezier(0.32, 0.72, 0, 1);
+  /* Native popups (a dropdown's list, the date picker) are drawn opaque by the OS,
+     so they get solid colours, never the see-through ones. */
+  --popup-bg: #2c2c2e;
+  --popup-text: #f2f2f7;
+  --scroll-thumb: rgba(235, 235, 245, 0.32);
   /* One radius for controls, one for grouped boxes; the window keeps the OS-like 14. */
   --r-control: 8px;
   --r-box: 10px;
@@ -47,6 +52,9 @@
     --warn: #a05500;
     --critical: #d70015;
     --positive: #1f7a35;
+    --popup-bg: #ffffff;
+    --popup-text: #1c1c1e;
+    --scroll-thumb: rgba(60, 60, 67, 0.38);
     --outline: rgba(0, 0, 0, 0.06);
     --shadow: 0 12px 40px rgba(0, 0, 0, 0.16), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
     color-scheme: light;
@@ -167,9 +175,9 @@ button { font: inherit; color: inherit; }
 /* ---------- settings & setup: inset grouped lists ---------- */
 #settings, #setup { padding: 0 12px 14px; user-select: text; }
 #list::-webkit-scrollbar { width: 6px; }
-#list::-webkit-scrollbar-thumb { background: var(--fill); border-radius: 3px; }
+#list::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 3px; }
 #settings::-webkit-scrollbar, #setup::-webkit-scrollbar { width: 6px; }
-#settings::-webkit-scrollbar-thumb, #setup::-webkit-scrollbar-thumb { background: var(--fill); border-radius: 3px; }
+#settings::-webkit-scrollbar-thumb, #setup::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 3px; }
 
 .segmented { display: flex; padding: 2px; border-radius: var(--r-control); background: var(--fill-2); margin: 2px 0 16px; }
 .segmented button { flex: 1; border: 0; background: none; padding: 3px 2px; border-radius: 6px; color: var(--label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; cursor: pointer; transition: background-color 0.2s var(--spring); }
@@ -319,3 +327,10 @@ input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px;
 .detail > .link { justify-self: start; }
 .field input[type="number"] { width: 100%; text-align: left; min-height: 32px; padding: 6px 10px; }
 .update-cell > .btn { align-self: flex-start; }
+
+/* Native controls: give the dropdown list and the date picker the theme's own
+   solid colours, so options never come out light grey on white. */
+select, input[type="date"], input[type="number"] { color-scheme: inherit; }
+select option, select optgroup { background-color: var(--popup-bg); color: var(--popup-text); }
+select option:disabled { color: var(--secondary); }
+input[type="checkbox"]:disabled, select:disabled, input:disabled { opacity: 0.5; cursor: default; }

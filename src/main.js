@@ -7,6 +7,7 @@ const { TYPES, GUIDES, demo } = require('./providers');
 const { rangeFor, ymd } = require('./core/periods');
 const { computeGauge } = require('./core/gauge');
 const { computeInsights, pendingAlerts } = require('./core/insights');
+const { fitHeight } = require('./core/windowfit');
 
 const DEMO = process.argv.includes('--demo') || process.env.TOKENTANK_DEMO === '1';
 // Set when the user leaves the sample-data preview, so setup opens at "pick your services".
@@ -96,6 +97,38 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 }
 
+// Resize the window to the height the page asked for. Requests can arrive in quick
+// bursts (opening and closing services), so only the newest one is applied, and the
+// result is checked: Windows can ignore a resize of a non-resizable window, so the
+// window is made resizable for the moment of the change and the size re-applied
+// if it didn't take.
+let wantedHeight = null;
+let resizeQueued = false;
+function applyHeight(h) {
+  wantedHeight = h;
+  if (resizeQueued || !win || win.isDestroyed()) return;
+  resizeQueued = true;
+  setImmediate(() => {
+    resizeQueued = false;
+    const [x, y] = win.getPosition();
+    const area = screen.getDisplayNearestPoint({ x, y }).workArea;
+    const height = fitHeight(wantedHeight, area, y);
+    const now = win.getBounds();
+    if (Math.abs(now.height - height) <= 1 && now.width === WIDTH) return;
+    const set = () => {
+      win.setResizable(true);
+      win.setBounds({ x, y, width: WIDTH, height });
+      win.setResizable(false);
+    };
+    set();
+    setTimeout(() => {
+      if (win.isDestroyed()) return;
+      const b = win.getBounds();
+      if (Math.abs(b.height - height) > 1 || b.width !== WIDTH) set();
+    }, 60);
+  });
+}
+
 function showWindow() {
   if (!win) return;
   win.show();
@@ -167,6 +200,7 @@ function publicSettings() {
           billingUrl: t.billingUrl || null,
           manualFirst: !!t.manualFirst,
           keyLinkLabel: t.keyLinkLabel || null,
+          billingLabel: t.billingLabel || null,
           extraField: t.extraField || null,
           guide: GUIDES[k] || [],
           hasBalanceApi: !!t.hasBalanceApi,
@@ -420,14 +454,7 @@ function registerIpc() {
   });
   ipcMain.handle('usage:get', () => latest);
   ipcMain.handle('usage:refresh', () => refresh(true).then(() => latest));
-  ipcMain.on('window:height', (_e, h) => {
-    const [x, y] = win.getPosition();
-    // Never taller than the space left below the widget on its screen.
-    const area = screen.getDisplayNearestPoint({ x, y }).workArea;
-    const room = Math.max(200, area.y + area.height - y - 8);
-    const height = Math.max(48, Math.min(900, room, Math.round(Number(h) || 0)));
-    win.setBounds({ x, y, width: WIDTH, height });
-  });
+  ipcMain.on('window:height', (_e, h) => applyHeight(h));
   ipcMain.on('window:hide', () => {
     win.hide();
     // The first time, say where the widget went: the tray icon is easy to miss.

@@ -557,7 +557,7 @@ function connectionRows(p, t) {
             p.options.manualAsOf = today; save();
           }))
         : cell('Spent this month (USD)', num(p.options.manualSpent, (v) => { p.options.manualSpent = v; p.options.manualAsOf = today; save(); })),
-      t.billingUrl ? h('button', { class: 'cell tap', onclick: () => widget.openLink(t.billingUrl) }, h('span', { class: 'name' }, `Open ${t.name}’s Usage & Billing ↗`)) : null,
+      t.billingUrl ? h('button', { class: 'cell tap', onclick: () => widget.openLink(t.billingUrl) }, h('span', { class: 'name' }, `${t.billingLabel || `Open ${t.name} billing`} ↗`)) : null,
       t.keyLabel ? h('button', { class: 'cell tap', onclick: () => { setupState[p.id] = { useKey: true }; startWizard('connect', { queue: [p.id], from: { view: 'settings', detailId: p.id } }); } }, h('span', { class: 'name' }, 'Use a management key instead')) : null,
     ];
   }
@@ -618,6 +618,7 @@ function gaugeSections(p, t) {
                h('span', { class: 'lbl' }, 'As of'), h('input', { type: 'date', value: gr.asOf || '', 'aria-label': 'As of date', onchange: set('asOf') })]),
           h('span', { class: 'lbl' }, 'Expires'), h('input', { type: 'date', value: gr.expires || '', 'aria-label': 'Expiry date', onchange: set('expires') }));
       });
+      if (t.billingUrl) grants.push(h('button', { class: 'cell tap', onclick: () => widget.openLink(t.billingUrl) }, h('span', { class: 'name' }, `${t.billingLabel || `Open ${t.name} billing`} ↗`)));
       grants.push(h('button', { class: 'cell tap', onclick: () => { g.grants.push(creditGrant(null, todayYmd(), null, '')); save(); renderSettings(); } },
         h('span', { class: 'name', style: null }, h('span', { class: 'link' }, 'Add credit'))));
       out.push(section('Credits', grants, 'Enter each credit from the vendor’s billing page. Spend from the day it was received comes off the credit that expires first.'));
@@ -1007,7 +1008,7 @@ function manualStep(p, t, st, next, count) {
       payOption(p, 'credits', 'Prepaid credits', 'You buy credits first, then use them up.'),
     ]),
     h('div', { class: 'card-step' },
-      h('button', { class: 'btn w-full', onclick: () => widget.openLink(t.billingUrl) }, `Open ${t.name}’s Usage & Billing ↗`)),
+      billingButton(t)),
     h('div', { class: 'field' },
       h('label', { class: 'field-label', for: amount.id }, credits ? 'Credit left (USD)' : 'Spent this month (USD)'),
       amount),
@@ -1041,9 +1042,15 @@ function creditQuestion(p, t, st) {
         h('input', { type: 'date', id: `cr-rec-${p.id}`, class: 'w-full', value: c.received, oninput: (e) => setC({ received: e.target.value || todayYmd() }) })),
       h('div', {}, h('label', { class: 'field-label', for: `cr-exp-${p.id}` }, 'Expires (if it does)'),
         h('input', { type: 'date', id: `cr-exp-${p.id}`, class: 'w-full', value: c.expires, oninput: (e) => setC({ expires: e.target.value }) }))),
+    billingButton(t),
     st.creditError ? h('div', { class: 'form-error', role: 'alert' }, icon('alert'), h('span', {}, st.creditError)) : null,
     h('p', { class: 'hint' }, `${t.name} doesn’t report credit balances, so find the amount on its billing page. Only spend from the day you received it counts against it.`)) : null;
   return [section(`Do you have prepaid or free credits on ${t.name}?`, rows), fields];
+}
+// Opens the vendor's own page with the credit balance, so the amount and dates can be checked.
+function billingButton(t) {
+  if (!t.billingUrl) return null;
+  return h('button', { class: 'btn w-full', onclick: () => widget.openLink(t.billingUrl) }, `${t.billingLabel || `Open ${t.name} billing`} ↗`);
 }
 function saveCreditAnswer(p, stAtRender) {
   const st = setupState[p.id] || stAtRender; // typed values live here, not in the render-time copy
@@ -1150,15 +1157,36 @@ function renderSetup() {
 // ---------- layout ----------
 // Ask for the height the content wants. The app caps it at the space left on the
 // screen; the card then scrolls inside instead of being cut off.
-function fit() {
-  requestAnimationFrame(() => {
-    const app = document.getElementById('app');
-    const panel = [$('#list'), $('#settings'), $('#setup')].find((el) => el && !el.hidden);
-    const extra = panel ? panel.scrollHeight - panel.clientHeight : 0;
-    widget.setHeight(app.getBoundingClientRect().height + Math.max(0, extra) + 12);
-  });
+// The height the content wants: the card's own height, plus whatever the visible
+// panel is scrolling (the card is capped at the window, so a window that's too
+// short shows up as scroll, not as a smaller card), plus the card's margin.
+function naturalHeight() {
+  const app = document.getElementById('app');
+  const panel = [$('#list'), $('#settings'), $('#setup')].find((el) => el && !el.hidden);
+  const extra = panel ? Math.max(0, panel.scrollHeight - panel.clientHeight) : 0;
+  return Math.ceil(app.getBoundingClientRect().height + extra + 12);
 }
-new ResizeObserver(() => fit()).observe(document.getElementById('app'));
+// Measure now and again on the next frames: the first measure fixes the size at
+// once, the later ones catch anything that settles a moment later (fonts, the
+// row's opening animation, a scrollbar appearing or going). Fast repeated calls
+// share the same follow-ups.
+let fitTimers = [];
+function fit() {
+  widget.setHeight(naturalHeight());
+  fitTimers.forEach(clearTimeout);
+  requestAnimationFrame(() => widget.setHeight(naturalHeight()));
+  fitTimers = [120, 350].map((ms) => setTimeout(() => widget.setHeight(naturalHeight()), ms));
+}
+// Re-fit whenever anything inside the card changes size, not only the card itself
+// (the card stops growing at the window's height, so its own size can stay put).
+const sizeWatch = new ResizeObserver(() => fit());
+sizeWatch.observe(document.getElementById('app'));
+for (const id of ['list', 'settings', 'setup']) {
+  const panel = document.getElementById(id);
+  const watchKids = () => { for (const el of panel.children) sizeWatch.observe(el); };
+  watchKids();
+  new MutationObserver(watchKids).observe(panel, { childList: true });
+}
 
 function render() {
   applyLook();

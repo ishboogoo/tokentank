@@ -20,6 +20,9 @@ const TYPES = {
     keyLabel: 'Admin API key',
     keyHint: 'starts with sk-ant-admin',
     keyUrl: 'https://platform.claude.com/keys/admin-keys',
+    // Credit balance and purchases (Claude Help Center, "API credits").
+    billingUrl: 'https://platform.claude.com/settings/billing',
+    billingLabel: 'Open Claude billing',
     impl: anthropic,
   },
   openai: {
@@ -29,6 +32,9 @@ const TYPES = {
     keyLabel: 'Admin key',
     keyHint: 'starts with sk-admin-',
     keyUrl: 'https://platform.openai.com/settings/organization/admin-keys',
+    // Credit balance and grants (OpenAI API docs, "Spend limits").
+    billingUrl: 'https://platform.openai.com/settings/organization/billing',
+    billingLabel: 'Open OpenAI billing',
     impl: openai,
   },
   xai: {
@@ -41,7 +47,9 @@ const TYPES = {
     // don't show that page, so setup offers typing the numbers in first.
     keyUrl: 'https://docs.grok.com/developers/management-api-guide',
     keyLinkLabel: 'Open xAI’s management key guide',
+    // Credit balance and usage (xAI docs, "Billing").
     billingUrl: 'https://console.x.ai/team/default/billing',
+    billingLabel: 'Open xAI Usage & Billing',
     manualFirst: true,
     teamUrl: 'https://console.x.ai/team/default/settings/team',
     hasBalanceApi: true,
@@ -90,6 +98,9 @@ const TYPES = {
     keyLabel: 'Organization API key',
     keyHint: '',
     keyUrl: 'https://api.together.ai/settings/organization/~current/api-keys',
+    // Credits and balance (Together AI docs, "Billing credits").
+    billingUrl: 'https://api.together.ai/settings/organization/~current/billing',
+    billingLabel: 'Open Together AI billing',
     impl: together,
   },
   fireworks: {
