@@ -308,7 +308,9 @@ function setUpdate(status, message = '', version = null) {
   buildTrayMenu();
 }
 function installUpdate() {
-  if (updater && updateState.status === 'ready') updater.quitAndInstall();
+  // Silent (no installer wizard), then start Tokentank again. The installer keeps the
+  // folder it was installed to (read from the registry) and the user's shortcuts.
+  if (updater && updateState.status === 'ready') updater.quitAndInstall(true, true);
 }
 function newer(a, b) {
   const pa = String(a).replace(/^v/, '').split('.').map(Number);
