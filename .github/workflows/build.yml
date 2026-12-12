@@ -1,13 +1,20 @@
 # Builds Tokentank on GitHub's machines.
 #  - Push a tag like v0.3.0: builds Windows (installer + portable) and macOS,
 #    and publishes them to a GitHub Release. Installed copies update from there.
-#  - Run by hand from the Actions tab: builds and uploads the files as artifacts only.
+#  - Run by hand from the Actions tab: builds and uploads the files as artifacts.
+#    Tick "Make a draft release" to also put them in a draft GitHub Release for the
+#    version in package.json. Check it, then press Publish release: that creates the tag.
 name: Build
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Make a draft release for the version in package.json
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -16,6 +23,8 @@ jobs:
   build:
     strategy:
       fail-fast: false
+      # One at a time, so both builds add their files to the same draft release.
+      max-parallel: 1
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
@@ -30,13 +39,13 @@ jobs:
 
       - name: Build (and publish on a tag) for Windows
         if: runner.os == 'Windows'
-        run: npx electron-builder --win nsis portable --x64 --publish ${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
+        run: npx electron-builder --win nsis portable --x64 --publish ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.publish) && 'always' || 'never' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build (and publish on a tag) for macOS
         if: runner.os == 'macOS'
-        run: npx electron-builder --mac dmg zip --publish ${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
+        run: npx electron-builder --mac dmg zip --publish ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.publish) && 'always' || 'never' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

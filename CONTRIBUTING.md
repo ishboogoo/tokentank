@@ -49,3 +49,9 @@ This is the most useful contribution. A platform qualifies if a person can paste
 ## Releases (maintainers)
 
 Bump `version` in `package.json`, then push a tag like `v0.3.0`. The Build workflow builds the Windows installer, the portable .exe and the macOS .dmg and publishes them to GitHub Releases; installed copies update themselves from there.
+
+## Making a release (maintainers)
+
+1. Bump `version` in `package.json` and merge to `main`.
+2. In **Actions › Build › Run workflow**, tick **Make a draft release** and run it. Windows and macOS builds are added to a draft release for that version.
+3. Open the draft under **Releases**, check the files and notes, then press **Publish release**. Publishing creates the tag, and installed copies update from it.
