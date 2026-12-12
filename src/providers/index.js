@@ -23,6 +23,10 @@ const TYPES = {
     // Credit balance and purchases (Claude Help Center, "API credits").
     billingUrl: 'https://platform.claude.com/settings/billing',
     billingLabel: 'Open Claude billing',
+    // Usage allowance in the Claude apps (claude.ai Settings > Usage). Not part of
+    // the API numbers above; here so you can check it next to your API credits.
+    usageUrl: 'https://claude.ai/settings/usage',
+    usageLabel: 'Open Claude Duet usage',
     impl: anthropic,
   },
   openai: {

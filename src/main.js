@@ -25,7 +25,7 @@ const FAKE_VENDORS = process.env.TOKENTANK_FAKE_VENDORS === '1' && !app.isPackag
 // Only these vendor pages may be opened from the widget ("Where do I get this key?").
 const SAFE_LINKS = new Set(
   Object.values(TYPES)
-    .flatMap((t) => [t.keyUrl, t.teamUrl, t.billingUrl, t.guideUrl])
+    .flatMap((t) => [t.keyUrl, t.teamUrl, t.billingUrl, t.guideUrl, t.usageUrl])
     .concat([REPO_URL, RELEASES_URL, `${RELEASES_URL}/latest`, `${REPO_URL}/issues`])
     .filter(Boolean)
 );
@@ -201,6 +201,8 @@ function publicSettings() {
           manualFirst: !!t.manualFirst,
           keyLinkLabel: t.keyLinkLabel || null,
           billingLabel: t.billingLabel || null,
+          usageUrl: t.usageUrl || null,
+          usageLabel: t.usageLabel || null,
           guideUrl: t.guideUrl || null,
           guideLabel: t.guideLabel || null,
           extraField: t.extraField || null,
@@ -247,37 +249,63 @@ async function fetchOne(p) {
   return { result: await type.impl.fetchUsage(args), rangeKey, start };
 }
 
+// Fetch one service and work out its gauge. Alerts only go out on a real refresh.
+async function updateOne(p, s, { alerts = true } = {}) {
+  const today = ymd(new Date());
+  try {
+    const { result, rangeKey, start } = await fetchOne(p);
+    const samples = store.addSample(p.id, rangeKey, result.spend);
+    const gauge = computeGauge(p.gauge, result);
+    const insights = computeInsights({ gauge: p.gauge, gaugeInfo: gauge, result, samples, alerts: s.alerts });
+    latest[p.id] = { result, gauge, insights, error: null, updatedAt: Date.now(), since: ymd(start) };
+    if (!alerts) return;
+    for (const a of pendingAlerts({ name: p.name, gaugeInfo: gauge, insights, alerts: s.alerts, sent: store.sent(p.id), today })) {
+      if (Notification.isSupported()) new Notification({ title: a.title, body: a.body, icon: iconImage() }).show();
+      store.markSent(p.id, a.key, today);
+    }
+  } catch (e) {
+    // Keep the last good numbers on screen and show the error under them.
+    latest[p.id] = { ...(latest[p.id] || {}), error: humanError(e, p), updatedAt: Date.now() };
+  }
+}
+
 async function refresh(force = false) {
   if (refreshing) return;
   refreshing = true;
   send('refreshing', true);
   const s = store.get();
-  const today = ymd(new Date());
-  await Promise.all(
-    s.platforms
-      .filter((p) => p.enabled)
-      .map(async (p) => {
-        try {
-          const { result, rangeKey, start } = await fetchOne(p);
-          const samples = store.addSample(p.id, rangeKey, result.spend);
-          const gauge = computeGauge(p.gauge, result);
-          const insights = computeInsights({ gauge: p.gauge, gaugeInfo: gauge, result, samples, alerts: s.alerts });
-          latest[p.id] = { result, gauge, insights, error: null, updatedAt: Date.now(), since: ymd(start) };
-          for (const a of pendingAlerts({ name: p.name, gaugeInfo: gauge, insights, alerts: s.alerts, sent: store.sent(p.id), today })) {
-            if (Notification.isSupported()) new Notification({ title: a.title, body: a.body, icon: iconImage() }).show();
-            store.markSent(p.id, a.key, today);
-          }
-        } catch (e) {
-          // Keep the last good numbers on screen and show the error under them.
-          latest[p.id] = { ...(latest[p.id] || {}), error: humanError(e, p), updatedAt: Date.now() };
-        }
-      })
-  );
+  await Promise.all(s.platforms.filter((p) => p.enabled).map((p) => updateOne(p, s)));
   refreshing = false;
   store.writeCache(latest);
   send('usage', latest);
   send('refreshing', false);
   updateTrayTooltip();
+}
+
+// After settings change (for example credits typed in), redraw the gauges now
+// instead of waiting for the next refresh. Numbers already fetched are reused;
+// a service is fetched again only when its date range moved or its numbers are typed in.
+let regaugeRun = Promise.resolve();
+function regauge() {
+  regaugeRun = regaugeRun.then(async () => {
+    const s = store.get();
+    const refetch = [];
+    for (const p of s.platforms.filter((x) => x.enabled)) {
+      const cur = latest[p.id];
+      const since = ymd(rangeFor(p.gauge).start);
+      if (p.options?.manual || (cur?.result && cur.since && cur.since !== since)) { refetch.push(p); continue; }
+      if (!cur?.result) continue;
+      const gauge = computeGauge(p.gauge, cur.result);
+      const h = store.history[p.id];
+      const samples = h && h.range === cur.since ? h.samples : [];
+      latest[p.id] = { ...cur, gauge, insights: computeInsights({ gauge: p.gauge, gaugeInfo: gauge, result: cur.result, samples, alerts: s.alerts }) };
+    }
+    await Promise.all(refetch.map((p) => updateOne(p, s, { alerts: false })));
+    store.writeCache(latest);
+    send('usage', latest);
+    updateTrayTooltip();
+  }).catch(() => {});
+  return regaugeRun;
 }
 
 function updateTrayTooltip() {
@@ -395,6 +423,9 @@ function registerIpc() {
     win.setAlwaysOnTop(!!s.alwaysOnTop, 'floating');
     applyLoginItem();
     schedule();
+    // Opening or closing a row is only layout, so it doesn't redraw the gauges.
+    const shape = (list) => JSON.stringify((list || []).map(({ expanded, ...rest }) => rest));
+    if ('platforms' in patch && shape(cur.platforms) !== shape(s.platforms)) regauge();
     return publicSettings();
   });
   ipcMain.handle('platform:add', (_e, { type, name }) => {

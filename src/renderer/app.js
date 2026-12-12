@@ -121,14 +121,37 @@ function isStale(u) {
 let saveTimer = null;
 function save(now = false) {
   clearTimeout(saveTimer);
+  saveTimer = null;
   applyLook();
+  // A change made in Settings gets a brief "Saved" once it's stored.
+  const fromSettings = view === 'settings';
   const run = async () => {
+    saveTimer = null;
     mergeFromApp(await widget.saveSettings(S));
     renderHeader();
+    if (fromSettings && view === 'settings') showSaved();
   };
   if (now) return run();
   saveTimer = setTimeout(run, 350);
   return null;
+}
+// Store whatever is being typed right now (used when leaving Settings).
+function flushSave() {
+  const a = document.activeElement;
+  if (a && (a.tagName === 'INPUT' || a.tagName === 'SELECT') && a.closest('#settings')) a.blur();
+  return saveTimer ? save(true) : Promise.resolve();
+}
+let savedTimer = null;
+function showSaved(text = 'Saved') {
+  let t = document.getElementById('toast');
+  if (!t) {
+    t = h('div', { id: 'toast', role: 'status', 'aria-live': 'polite' });
+    document.getElementById('app').append(t);
+  }
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(savedTimer);
+  savedTimer = setTimeout(() => t.classList.remove('show'), 1200);
 }
 // The app's reply to a save carries fields only it knows (which keys are stored,
 // update status). Copy those in, but keep our own objects, so a click handler made
@@ -198,6 +221,7 @@ async function doRefresh() {
 }
 
 function setView(v) {
+  if (view === 'settings' && v !== 'settings') flushSave();
   view = v;
   if (v !== 'list') S.collapsed = false;
   render();
@@ -330,8 +354,22 @@ function detail(p, u) {
     }
   }
   if (facts.length) out.push(h('div', { class: 'facts' }, facts));
-  if (g && g.kind === 'spend' && KINDS()[p.type]?.kind === 'spend' && !p.options?.manual)
-    out.push(h('button', { class: 'link', onclick: () => addCredits(p) }, 'Add credits'));
+  // With more than one credit, show how each is doing so the split is clear.
+  if (g && g.kind === 'credits' && !g.fromApi && (g.grants || []).length > 1) {
+    out.push(h('div', { class: 'facts grants-list', 'aria-label': 'Credits' },
+      g.grants.map((gr) => [
+        h('span', { class: 'k' }, gr.label || 'Credit',
+          h('span', { class: 'sub' }, gr.expires ? (gr.daysLeft < 1 ? 'expires today' : `expires in ${days(gr.daysLeft)}`) : 'no expiry')),
+        h('span', { class: 'v' }, `${money(gr.left, r?.currency)} of ${money(gr.amount, r?.currency, true)}`),
+      ]).flat()));
+  }
+  const t = KINDS()[p.type];
+  if (t?.kind === 'spend' && !p.options?.manual && !(g && g.fromApi)) {
+    out.push(h('div', { class: 'card-links' },
+      h('button', { class: 'link', onclick: () => addCredits(p) }, g && g.kind === 'credits' && !g.needsSetup ? 'Add another credit' : 'Add credits'),
+      g && g.kind === 'credits' ? h('button', { class: 'link', onclick: () => { tab = 'platforms'; detailId = p.id; setView('settings'); } }, 'Edit credits') : null,
+      t.usageUrl ? h('button', { class: 'link', onclick: () => widget.openLink(t.usageUrl) }, `${t.usageLabel || 'Open usage'} ↗`) : null));
+  }
   if (p.show.breakdown && r && r.items.length) {
     const top = r.items.slice(0, 5);
     const max = top[0].usd || 1;
@@ -456,8 +494,24 @@ function seg(options, value, onpick, label, inline = true) {
   return h('div', { class: `segmented ${inline ? 'seg-inline' : ''}`, role: 'group', 'aria-label': label || null },
     options.map(([v, text]) => h('button', { 'aria-pressed': String(v === value), onclick: () => onpick(v) }, text)));
 }
+// Number field that stores as you type (the save itself waits for a short pause).
 function num(value, onchange, attrs = {}) {
-  return h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', value: value ?? '', ...attrs, onchange: (e) => onchange(e.target.value === '' ? null : Number(e.target.value)) });
+  const read = (e) => onchange(e.target.value === '' ? null : Number(e.target.value));
+  return h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', value: value ?? '', ...attrs,
+    oninput: (e) => { if (!e.target.validity.badInput) read(e); }, onchange: read });
+}
+// The one clear way out of a credits page: store everything and show the widget
+// with this service open, so the new gauge is right there.
+function creditsDone(p) {
+  return h('div', { class: 'done-row' }, h('button', { class: 'btn primary', onclick: async () => {
+    const live = plat(p.id) || p;
+    live.expanded = true;
+    flushSave();
+    await save(true);
+    detailId = null;
+    setView('list');
+    showSaved();
+  } }, 'Done'));
 }
 // One row: label on the left, control on the right.
 function cell(label, control) {
@@ -530,17 +584,22 @@ function servicesTab() {
 // Switch a service to credits and open its page with a new credit ready to fill in.
 function addCredits(p) {
   const live = plat(p.id) || p;
-  live.gauge = { ...live.gauge, mode: 'credits', source: 'manual', grants: [...(live.gauge.grants || []), creditGrant(null, todayYmd(), null, 'Credits')] };
+  const grants = live.gauge.grants || [];
+  // Reuse a row that was opened earlier and left empty, so they don't pile up.
+  const empty = grants.some((g) => !(Number(g.amount) > 0));
+  live.gauge = { ...live.gauge, mode: 'credits', source: 'manual', grants: empty ? grants : [...grants, creditGrant(null, todayYmd(), null, grants.length ? '' : 'Credits')] };
   save(true);
   tab = 'platforms';
   detailId = live.id;
   setView('settings');
   requestAnimationFrame(() => {
-    const inputs = $('#settings').querySelectorAll('.grant input[type="number"]');
-    if (inputs.length) inputs[inputs.length - 1].focus();
+    const inputs = [...$('#settings').querySelectorAll('.grant input[type="number"]')];
+    const target = inputs.find((i) => !(Number(i.value) > 0)) || inputs[inputs.length - 1];
+    if (target) { target.focus(); target.scrollIntoView({ block: 'nearest' }); }
   });
 }
 function openDetail(id) {
+  flushSave();
   detailId = id;
   renderSettings();
   $('#settings').scrollTop = 0;
@@ -591,7 +650,7 @@ function gaugeSections(p, t) {
         g.mode = v;
         if (v === 'credits') { g.source = 'manual'; g.grants = g.grants?.length ? g.grants : [creditGrant(null, todayYmd(), null, 'Prepaid credits')]; }
         save(); renderSettings();
-      }, 'How you pay', false))])];
+      }, 'How you pay', false))]), g.mode === 'credits' ? creditsDone(p) : null].filter(Boolean);
   }
   const out = [];
   if (g.mode === 'spend') {
@@ -606,22 +665,25 @@ function gaugeSections(p, t) {
       g.grants = g.grants || [];
       const grants = g.grants.map((gr, i) => {
         const set = (k) => (e) => { gr[k] = e.target.value || null; save(); };
+        const setReceived = (e) => { gr.received = e.target.value || todayYmd(); gr.asOf = dayBefore(gr.received); save(); };
         const name = gr.label || `Credit ${i + 1}`;
         return h('div', { class: 'grant', role: 'group', 'aria-label': name },
           h('div', { class: 'gl' },
-            h('input', { type: 'text', value: gr.label || '', placeholder: 'Name, e.g. Free monthly credit', 'aria-label': 'Credit name', onchange: set('label') }),
+            h('input', { type: 'text', value: gr.label || '', placeholder: 'Name, e.g. Free monthly credit', 'aria-label': 'Credit name', oninput: set('label'), onchange: set('label') }),
             iconBtn('close', `Remove ${name}`, () => { g.grants.splice(i, 1); save(); renderSettings(); })),
           ...(gr.received
             ? [h('span', { class: 'lbl' }, 'Amount (USD)'), num(gr.amount, (v) => { gr.amount = v; save(); }, { 'aria-label': 'Credit amount in US dollars' }),
-               h('span', { class: 'lbl' }, 'Received'), h('input', { type: 'date', value: gr.received, 'aria-label': 'Date received', onchange: (e) => { gr.received = e.target.value || todayYmd(); gr.asOf = dayBefore(gr.received); save(); } })]
+               h('span', { class: 'lbl' }, 'Received'), h('input', { type: 'date', value: gr.received, 'aria-label': 'Date received', oninput: setReceived, onchange: setReceived })]
             : [h('span', { class: 'lbl' }, 'Amount left (USD)'), num(gr.amount, (v) => { gr.amount = v; save(); }, { 'aria-label': 'Amount left in US dollars' }),
-               h('span', { class: 'lbl' }, 'As of'), h('input', { type: 'date', value: gr.asOf || '', 'aria-label': 'As of date', onchange: set('asOf') })]),
-          h('span', { class: 'lbl' }, 'Expires'), h('input', { type: 'date', value: gr.expires || '', 'aria-label': 'Expiry date', onchange: set('expires') }));
+               h('span', { class: 'lbl' }, 'As of'), h('input', { type: 'date', value: gr.asOf || '', 'aria-label': 'As of date', oninput: set('asOf'), onchange: set('asOf') })]),
+          h('span', { class: 'lbl' }, 'Expires'), h('input', { type: 'date', value: gr.expires || '', 'aria-label': 'Expiry date', oninput: set('expires'), onchange: set('expires') }));
       });
       if (t.billingUrl) grants.push(h('button', { class: 'cell tap', onclick: () => widget.openLink(t.billingUrl) }, h('span', { class: 'name' }, `${t.billingLabel || `Open ${t.name} billing`} ↗`)));
+      if (t.usageUrl) grants.push(h('button', { class: 'cell tap', onclick: () => widget.openLink(t.usageUrl) }, h('span', { class: 'name' }, `${t.usageLabel} ↗`)));
       grants.push(h('button', { class: 'cell tap', onclick: () => { g.grants.push(creditGrant(null, todayYmd(), null, '')); save(); renderSettings(); } },
         h('span', { class: 'name', style: null }, h('span', { class: 'link' }, 'Add credit'))));
-      out.push(section('Credits', grants, 'Enter each credit from the vendor’s billing page. Spend from the day it was received comes off the credit that expires first.'));
+      out.push(section('Credits', grants, 'Enter each credit from the vendor’s billing page. Spend from the day it was received comes off the credit that expires first. Changes save as you type.'));
+      out.push(creditsDone(p));
     }
   }
   return out;
