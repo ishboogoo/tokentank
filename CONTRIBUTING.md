@@ -54,4 +54,4 @@ Bump `version` in `package.json`, then push a tag like `v0.3.0`. The Build workf
 
 1. Bump `version` in `package.json` and merge to `main`.
 2. In **Actions › Build › Run workflow**, tick **Make a draft release** and run it. Windows and macOS builds are added to a draft release for that version.
-3. Open the draft under **Releases**, check the files and notes, then press **Publish release**. Publishing creates the tag, and installed copies update from it.
+3. Release notes come from `.github/release-notes/<version>.md` if it exists. Open the draft under **Releases**, check the files and notes, then press **Publish release**. Publishing creates the tag, and installed copies update from it.

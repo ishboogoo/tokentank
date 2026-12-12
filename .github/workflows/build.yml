@@ -37,6 +37,19 @@ jobs:
       - run: npm ci
       - run: npm test
 
+      # electron-builder can open two drafts when several files upload at once,
+      # so make the release first and let every upload join it.
+      - name: Make sure the draft release exists
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
+        shell: bash
+        run: |
+          v="v$(node -p "require('./package.json').version")"
+          notes=".github/release-notes/${v#v}.md"
+          [ -f "$notes" ] || { echo "Release notes to follow." > /tmp/notes.md; notes=/tmp/notes.md; }
+          gh release view "$v" >/dev/null 2>&1 || gh release create "$v" --draft --title "Tokentank ${v#v}" --notes-file "$notes" --target "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build (and publish on a tag) for Windows
         if: runner.os == 'Windows'
         run: npx electron-builder --win nsis portable --x64 --publish ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.publish) && 'always' || 'never' }}
