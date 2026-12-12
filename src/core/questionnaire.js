@@ -33,23 +33,43 @@
 
   /**
    * One credit answer → one stored credit.
-   * Free credits: the amount you were given and the day you got it; spend from
-   * that day on comes off it.
-   * Bought credits: what's left today (from the billing page), so no purchase
-   * history is needed; spend after today comes off it.
+   * Free credits are asked as what's left today (what the billing page shows),
+   * so the count starts exactly where the vendor's does. A monthly one also
+   * has its monthly amount and the next refill date. Older answers with an
+   * amount and the day it was received still work.
+   * Bought credits: what's left today, so no purchase history is needed.
+   * Credits that were already set up pass through unchanged (only renamed).
+   * `covers` lists the products a credit pays for (missing = everything).
    */
   function toGrant(c, today, used) {
+    if (c.grant) return { ...c.grant, label: labelFor(c, used) };
+    const covers = Array.isArray(c.covers) ? [...c.covers] : undefined;
+    const withCovers = (g) => (covers ? { ...g, covers } : g);
+    const left = c.left === '' || c.left == null ? null : Number(c.left);
+    if (c.kind === 'free' && c.monthly) {
+      const total = positive(c.total) || positive(left);
+      if (!total || !c.renewOn) return null;
+      const g = { label: labelFor(c, used), repeat: 'monthly', total, renewOn: c.renewOn };
+      // What's left today anchors this month; without it the count starts at the last refill.
+      if (left != null && Number.isFinite(left) && left >= 0) Object.assign(g, { amount: left, asOf: today });
+      return withCovers(g);
+    }
+    const expires = c.expires || null;
+    if (c.kind === 'free' && left != null) {
+      if (!(left > 0)) return null;
+      const total = positive(c.total) && positive(c.total) > left ? positive(c.total) : left;
+      return withCovers({ label: labelFor(c, used), amount: left, total, asOf: today, expires });
+    }
     const amount = positive(c.amount);
     if (!amount) return null;
-    const expires = c.expires || null;
     const label = labelFor(c, used);
     if (c.kind === 'free') {
       const received = c.received && c.received <= today ? c.received : today;
-      return { label, amount, received, asOf: dayBefore(received), expires };
+      return withCovers({ label, amount, received, asOf: dayBefore(received), expires });
     }
     // A credit that was already set up keeps its date, so spend isn't counted twice.
     const asOf = c.keepAsOf && c.asOf ? c.asOf : today;
-    return { label, amount, asOf, expires };
+    return withCovers({ label, amount, asOf, expires });
   }
 
   // What the card shows for each answer to "What matters most to you here?"
@@ -93,10 +113,16 @@
   /** Existing credits → answers, so the questionnaire can add to what's there. */
   function fromGrants(grants = []) {
     return grants
-      .filter((g) => positive(g.amount))
-      .map((g) => (g.received
-        ? { kind: 'free', amount: g.amount, received: g.received, expires: g.expires || '', label: g.label }
-        : { kind: 'bought', amount: g.amount, asOf: g.asOf, expires: g.expires || '', label: g.label, keepAsOf: true }));
+      .filter((g) => positive(g.amount) || (g.repeat === 'monthly' && positive(g.total)))
+      .map((g) => ({
+        kind: g.received || g.repeat || g.covers ? 'free' : 'bought',
+        label: g.label,
+        amount: g.amount ?? g.total,
+        monthly: g.repeat === 'monthly',
+        renewOn: g.renewOn,
+        expires: g.expires || '',
+        grant: g,
+      }));
   }
 
   /** The names the credits will be saved under, in order (for showing the list). */

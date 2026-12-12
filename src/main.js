@@ -293,7 +293,9 @@ function regauge() {
     for (const p of s.platforms.filter((x) => x.enabled)) {
       const cur = latest[p.id];
       const since = ymd(rangeFor(p.gauge).start);
-      if (p.options?.manual || (cur?.result && cur.since && cur.since !== since)) { refetch.push(p); continue; }
+      // Credits on Claude need the per-product split, which is only fetched in credits mode.
+      const needsProducts = p.type === 'anthropic' && p.gauge?.mode === 'credits' && cur?.result?.daily?.length && !cur.result.daily.some((d) => d.by);
+      if (p.options?.manual || needsProducts || (cur?.result && cur.since && cur.since !== since)) { refetch.push(p); continue; }
       if (!cur?.result) continue;
       const gauge = computeGauge(p.gauge, cur.result);
       const h = store.history[p.id];

@@ -13,12 +13,16 @@ function parseDateOnly(s) {
   return isNaN(d) ? null : d;
 }
 
-/** Credit grants that have not expired yet (no expiry date = never expires). */
+/**
+ * Credit grants that have not expired yet (no expiry date = never expires),
+ * with monthly credits turned into this cycle's credit.
+ */
 function activeGrants(gauge, now = new Date()) {
+  const { expand } = require('./credits');
   const today = ymd(now);
-  return ((gauge && gauge.grants) || []).filter(
-    (g) => Number(g.amount) > 0 && (!g.expires || g.expires >= today)
-  );
+  return ((gauge && gauge.grants) || [])
+    .map((g) => expand(g, now))
+    .filter((g) => Number(g.amount) > 0 && (!g.expires || g.expires >= today));
 }
 
 /**

@@ -32,37 +32,55 @@ function daysLeft(expires, now) {
   return Math.max(0, (end - now.getTime()) / DAY);
 }
 
-/** Take daily spend off the credits, soonest expiry first. */
+/**
+ * Take daily spend off the credits, soonest expiry first (Anthropic spends
+ * monthly credits before bought ones, which is the same order).
+ * When a day's spend is split by product (`by`), each credit only pays for
+ * the products it covers; the rest goes to the next credit, or counts as
+ * paid beyond credits.
+ */
 function drainGrants(grants, result, now) {
   const pool = grants
     .map((g, i) => ({
       i,
       label: g.label || 'Credit',
       amount: Number(g.amount),
+      total: Number(g.total ?? g.amount) || Number(g.amount),
       left: Number(g.amount),
       asOf: g.asOf || '0000-00-00',
       expires: g.expires || null,
+      covers: Array.isArray(g.covers) ? g.covers : null,
+      monthly: !!g.monthly,
+      renews: g.renews || null,
     }))
     .sort((a, b) => (a.expires || '9999-12-31').localeCompare(b.expires || '9999-12-31'));
   let overage = 0;
+  const since = {}; // spend per product after the earliest "as of" day
+  const earliest = pool.reduce((m, g) => (g.asOf < m ? g.asOf : m), '9999-12-31');
   let days = (result && result.daily) || [];
   // A source with no daily detail (e.g. typed by hand): treat it as one lump today.
   if (!days.length && result && result.spend) days = [{ date: ymd(now), usd: Number(result.spend) }];
   for (const d of days) {
-    let owed = Number(d.usd) || 0;
-    for (const g of pool) {
-      if (owed <= 0) break;
-      // Spend on the "as of" day itself is assumed to be already counted in the amount.
-      if (d.date <= g.asOf) continue;
-      if (g.expires && d.date > g.expires) continue;
-      const take = Math.min(g.left, owed);
-      g.left -= take;
-      owed -= take;
+    const parts = d.by && Object.keys(d.by).length
+      ? Object.entries(d.by).map(([product, usd]) => ({ product: product === 'null' ? null : product, owed: Number(usd) || 0 }))
+      : [{ product: null, owed: Number(d.usd) || 0 }];
+    if (d.date > earliest) for (const p of parts) if (p.product) since[p.product] = (since[p.product] || 0) + p.owed;
+    for (const part of parts) {
+      for (const g of pool) {
+        if (part.owed <= 0) break;
+        // Spend on the "as of" day itself is assumed to be already counted in the amount.
+        if (d.date <= g.asOf) continue;
+        if (g.expires && d.date > g.expires) continue;
+        if (g.covers && part.product != null && !g.covers.includes(part.product)) continue;
+        const take = Math.min(g.left, part.owed);
+        g.left -= take;
+        part.owed -= take;
+      }
+      // Only count overage for days after the earliest "as of" date.
+      if (part.owed > 0 && pool.some((g) => d.date > g.asOf)) overage += part.owed;
     }
-    // Only count overage for days after the earliest "as of" date.
-    if (owed > 0 && pool.some((g) => d.date > g.asOf)) overage += owed;
   }
-  return { pool, overage };
+  return { pool, overage, since };
 }
 
 function computeGauge(gauge = {}, result, now = new Date()) {
@@ -86,13 +104,13 @@ function computeGauge(gauge = {}, result, now = new Date()) {
     if (!grants.length) {
       return { kind: 'credits', spend, remaining: null, total: null, fraction: null, level: 'ok', grants: [], nextExpiry: null, overage: 0, needsSetup: true };
     }
-    const { pool, overage } = drainGrants(grants, result, now);
-    const total = pool.reduce((a, g) => a + g.amount, 0);
+    const { pool, overage, since } = drainGrants(grants, result, now);
+    const total = pool.reduce((a, g) => a + g.total, 0);
     const remaining = pool.reduce((a, g) => a + g.left, 0);
     const fraction = total ? Math.max(0, Math.min(1, remaining / total)) : null;
     const withLeft = pool
       .filter((g) => g.left > 0.005 && g.expires)
-      .map((g) => ({ label: g.label, left: g.left, expires: g.expires, daysLeft: daysLeft(g.expires, now) }));
+      .map((g) => ({ label: g.label, left: g.left, expires: g.expires, daysLeft: daysLeft(g.expires, now), monthly: g.monthly }));
     return {
       kind: 'credits',
       spend,
@@ -100,9 +118,10 @@ function computeGauge(gauge = {}, result, now = new Date()) {
       total,
       fraction,
       level: level(fraction, 'credits'),
-      grants: pool.map((g) => ({ label: g.label, amount: g.amount, left: g.left, expires: g.expires, daysLeft: daysLeft(g.expires, now) })),
+      grants: pool.map((g) => ({ label: g.label, amount: g.total, left: g.left, expires: g.expires, daysLeft: daysLeft(g.expires, now), covers: g.covers, monthly: g.monthly, renews: g.renews, asOf: g.asOf })),
       nextExpiry: withLeft[0] || null,
       overage,
+      productsSince: Object.keys(since).length ? since : null,
       needsSetup: false,
     };
   }

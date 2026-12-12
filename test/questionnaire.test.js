@@ -106,3 +106,35 @@ test('the list shows the same names the credits are saved under', () => {
   const { gauge } = Q.apply(openai(), { credits, focus: 'credits' }, now);
   assert.deepEqual(gauge.grants.map((g) => g.label), Q.names(credits));
 });
+
+const API = require('../src/core/credits').PRODUCTS.anthropic.api;
+
+test('a monthly Claude credit: left today, monthly amount, next refill, not for Claude Code', () => {
+  const claude = { id: 'anthropic', type: 'anthropic', gauge: { mode: 'spend', grants: [] }, show: {}, options: {} };
+  const out = Q.apply(claude, { credits: [
+    { kind: 'free', monthly: true, left: '62.82', total: '200', renewOn: '2026-12-20', covers: API, label: 'Monthly API credit' },
+    { kind: 'bought', amount: '8.69' },
+  ], focus: 'credits' }, now);
+  assert.deepEqual(out.gauge.grants, [
+    { label: 'Monthly API credit', repeat: 'monthly', total: 200, renewOn: '2026-12-20', amount: 62.82, asOf: '2026-12-12', covers: API },
+    { label: 'Bought credits', amount: 8.69, asOf: '2026-12-12', expires: null },
+  ]);
+});
+
+test('a monthly credit without today’s number counts from its last refill', () => {
+  const out = Q.apply(openai(), { credits: [{ kind: 'free', monthly: true, left: '', total: 100, renewOn: '2026-12-05' }], focus: 'credits' }, now);
+  assert.deepEqual(out.gauge.grants, [{ label: 'Free credits', repeat: 'monthly', total: 100, renewOn: '2026-12-05' }]);
+});
+
+test('a one-off free credit asked as what’s left today keeps its original amount for the bar', () => {
+  const out = Q.apply(openai(), { credits: [{ kind: 'free', left: '35', total: '50', expires: '2026-12-31' }], focus: 'credits' }, now);
+  assert.deepEqual(out.gauge.grants, [{ label: 'Free credits', amount: 35, total: 50, asOf: '2026-12-12', expires: '2026-12-31' }]);
+});
+
+test('credits already set up pass through unchanged when more are added', () => {
+  const grants = [{ label: 'Monthly API credit', repeat: 'monthly', total: 200, renewOn: '2026-12-20', amount: 62.82, asOf: '2026-12-12', covers: API }];
+  const answers = [...Q.fromGrants(grants), { kind: 'bought', amount: 5 }];
+  const { gauge } = Q.apply(openai(), { credits: answers, focus: 'credits' }, new Date('2026-12-15T00:00:00Z'));
+  assert.deepEqual(gauge.grants[0], grants[0]);
+  assert.equal(gauge.grants[1].amount, 5);
+});

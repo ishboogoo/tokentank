@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 
 const DEFAULTS = {
-  version: 1,
+  version: 2,
   refreshMinutes: 15,
   alwaysOnTop: true,
   launchAtLogin: true,
@@ -56,6 +56,25 @@ function merge(base, over) {
   return over === undefined ? base : over;
 }
 
+// Bring settings from older versions forward. Runs on every start; each step
+// only touches data written before it existed.
+function migrate(data, from) {
+  if (from < 2) {
+    // 0.3.6: credits can cover only some products. A free credit on Claude
+    // (one with a "received" date) is almost always the plan's monthly API
+    // credit, which Claude Code can't use; bought credits cover everything.
+    const { PRODUCTS } = require('./core/credits');
+    for (const p of data.platforms) {
+      if (p.type !== 'anthropic') continue;
+      for (const g of p.gauge?.grants || []) {
+        if (g.received && !g.repeat && !Array.isArray(g.covers)) g.covers = [...PRODUCTS.anthropic.api];
+      }
+    }
+  }
+  data.version = DEFAULTS.version;
+  return data;
+}
+
 class Store {
   constructor(dir, { readOnly = false } = {}) {
     this.readOnly = readOnly; // demo mode: never touch your real files
@@ -65,6 +84,7 @@ class Store {
     this.data = this.read(this.file, {});
     this.data = merge(DEFAULTS, this.data);
     this.data.platforms = this.data.platforms.map((p) => merge(platform(p.id, p.type, p.name), p));
+    migrate(this.data, this.read(this.file, {}).version || 1);
     this.history = this.read(this.historyFile, {});
   }
   read(file, fallback) {
@@ -121,4 +141,4 @@ class Store {
   }
 }
 
-module.exports = { Store, DEFAULTS, PRESETS, platform, merge };
+module.exports = { migrate, Store, DEFAULTS, PRESETS, platform, merge };

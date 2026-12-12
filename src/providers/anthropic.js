@@ -137,7 +137,38 @@ async function viaLegacy(fetchImpl, key, start, end, state, breakdown) {
   return rows;
 }
 
-async function fetchUsage({ key, options = {}, start, end, fetchImpl = fetch }) {
+// Daily cost per product (API, Batch, Claude Code, Playground, Managed Agents),
+// so each credit only pays for what it covers. Returns null when unavailable.
+async function productDays(fetchImpl, key, start, end, state) {
+  const out = new Map(); // date -> { product: usd }
+  const from = start < EARLIEST ? EARLIEST : start;
+  try {
+    for (const c of chunks(from, end, 31)) {
+      let page = null;
+      do {
+        const url =
+          `${BASE}/v1/organizations/analytics/cost?` +
+          qs({ starting_at: c.start.toISOString(), ending_at: c.end.toISOString(), time_bucket_width: '1d', 'group_by[]': ['product'], limit: 1000, page });
+        const data = await getWithAuth(fetchImpl, url, key, { 'anthropic-beta': ANALYTICS_BETA }, state);
+        for (const r of data?.data || []) {
+          const usd = Number(r.cost?.amount || 0) / 100;
+          if (!r.starting_at || !usd) continue;
+          const date = ymd(r.starting_at);
+          const product = r.group?.product ?? 'null';
+          const day = out.get(date) || {};
+          day[product] = (day[product] || 0) + usd;
+          out.set(date, day);
+        }
+        page = data?.has_more ? data.next_page : null;
+      } while (page);
+    }
+  } catch {
+    return null;
+  }
+  return out;
+}
+
+async function fetchUsage({ key, options = {}, start, end, gauge, fetchImpl = fetch }) {
   const breakdown = options.breakdown || 'model';
   if (!key) throw new ApiError('Add your Claude Admin API key in Settings.', 0);
   const state = { auth: null };
@@ -149,10 +180,30 @@ async function fetchUsage({ key, options = {}, start, end, fetchImpl = fetch }) 
     // 400/404: analytics not enabled for this org (e.g. HIPAA) -> legacy report.
     if (e.status === 400 || e.status === 404) {
       rows = await viaLegacy(fetchImpl, key, start, end, state, breakdown);
+      rows.legacy = true;
       if (breakdown === 'key') note = 'Split by key is not available for this organization; showing by model.';
     } else throw e;
   }
-  return aggregate(rows, { note });
+  const result = aggregate(rows, { note });
+  // Only credits need the product split; skip the extra calls otherwise.
+  if (gauge && gauge.mode === 'credits' && !analyticsUnavailable(rows)) {
+    const days = await productDays(fetchImpl, key, start, end, state);
+    if (days) {
+      for (const d of result.daily) {
+        if (!days.has(d.date)) continue;
+        const by = { ...days.get(d.date) };
+        // Anything the product split misses still has to be paid by some credit.
+        const rest = d.usd - Object.values(by).reduce((a, b) => a + b, 0);
+        if (rest > 0.005) by.null = (by.null || 0) + rest;
+        d.by = by;
+      }
+    }
+  }
+  return result;
+}
+// The legacy report is used when analytics isn't on for the organization.
+function analyticsUnavailable(rows) {
+  return rows && rows.legacy === true;
 }
 
 module.exports = { fetchUsage, labelFromDescription };

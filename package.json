@@ -1,7 +1,7 @@
 {
   "name": "tokentank",
   "productName": "Tokentank",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Tokentank: AI spend and credits, always on top. A small desktop widget for Claude, OpenAI, Grok, OpenRouter, DeepSeek and more.",
   "main": "src/main.js",
   "license": "MIT",

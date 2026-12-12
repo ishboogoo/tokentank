@@ -135,3 +135,36 @@ test('missing keys give a setup hint, not a crash', async () => {
   await assert.rejects(anthropic.fetchUsage({ key: null, start, end }), /Settings/);
   await assert.rejects(openai.fetchUsage({ key: '', start, end }), /Settings/);
 });
+
+test('anthropic: with credits, also reads each day’s cost per product', async () => {
+  const f = fakeFetch((url) => {
+    if (/group_by%5B%5D=product/.test(url)) {
+      return { body: { data: [
+        { starting_at: '2026-12-01T00:00:00Z', cost: { amount: '800' }, group: { product: 'messages_api' } },
+        { starting_at: '2026-12-01T00:00:00Z', cost: { amount: '300' }, group: { product: 'claude_code' } },
+      ], has_more: false } };
+    }
+    return { body: { data: [{ starting_at: '2026-12-01T00:00:00Z', cost: { amount: '1200' }, group: { model: 'claude-opus-5-5' } }], has_more: false } };
+  });
+  const r = await anthropic.fetchUsage({ key: 'k', start, end, gauge: { mode: 'credits' }, fetchImpl: f });
+  assert.equal(r.spend, 12);
+  const by = r.daily[0].by;
+  assert.equal(by.messages_api, 8);
+  assert.equal(by.claude_code, 3);
+  assert.ok(Math.abs(by.null - 1) < 1e-9); // the part the split missed
+});
+
+test('anthropic: no product calls in spend mode, and a failed product call keeps the totals', async () => {
+  let productCalls = 0;
+  const f = fakeFetch((url) => {
+    if (/group_by%5B%5D=product/.test(url)) { productCalls++; return { status: 500, body: { error: { message: 'boom' } } }; }
+    return { body: { data: [{ starting_at: '2026-12-01T00:00:00Z', cost: { amount: '1200' }, group: { model: 'm' } }], has_more: false } };
+  });
+  const a = await anthropic.fetchUsage({ key: 'k', start, end, gauge: { mode: 'spend' }, fetchImpl: f });
+  assert.equal(productCalls, 0);
+  assert.equal(a.daily[0].by, undefined);
+  const b = await anthropic.fetchUsage({ key: 'k', start, end, gauge: { mode: 'credits' }, fetchImpl: f });
+  assert.ok(productCalls >= 1);
+  assert.equal(b.spend, 12);
+  assert.equal(b.daily[0].by, undefined);
+});

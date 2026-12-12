@@ -10,7 +10,7 @@ const MODELS = {
 };
 const PER_DAY = { anthropic: 3.1, openai: 1.4, xai: 0.6 };
 
-async function fetchUsage({ type, start, end }) {
+async function fetchUsage({ type, start, end, gauge }) {
   if (type === 'openrouter') return aggregate([], { balance: 12.4, note: '$37.60 used of $50.00 bought, all time.' });
   if (type === 'deepseek') return Object.assign(aggregate([], { balance: 86.5 }), { currency: 'CNY' });
   if (type === 'elevenlabs') {
@@ -27,7 +27,12 @@ async function fetchUsage({ type, start, end }) {
     const day = PER_DAY[type] * (0.4 + (seed / 233280) * 1.2);
     for (const [label, share] of models) rows.push({ label, usd: day * share, date: ymd(t) });
   }
-  return aggregate(rows, { balance: type === 'xai' ? 18.42 : null });
+  const r = aggregate(rows, { balance: type === 'xai' ? 18.42 : null });
+  // Claude with credits: split each day by product, about a fifth of it Claude Code.
+  if (type === 'anthropic' && gauge && gauge.mode === 'credits') {
+    for (const d of r.daily) d.by = { messages_api: d.usd * 0.74, message_batches_api: d.usd * 0.05, claude_code: d.usd * 0.21 };
+  }
+  return r;
 }
 
 module.exports = { fetchUsage };

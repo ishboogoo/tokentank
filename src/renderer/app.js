@@ -315,7 +315,9 @@ function metaLine(p, u) {
     if (g.total) left.push(`of ${money(g.total, cur, true)}`);
     const exp = g.nextExpiry;
     if (exp && exp.daysLeft != null)
-      right.push(h('span', { class: exp.daysLeft <= (S.alerts.expiryDays || 7) ? 'warn-text' : '' }, `expires in ${days(exp.daysLeft)}`));
+      right.push(exp.monthly
+        ? `refills in ${days(exp.daysLeft + 1)}`
+        : h('span', { class: exp.daysLeft <= (S.alerts.expiryDays || 7) ? 'warn-text' : '' }, `expires in ${days(exp.daysLeft)}`));
     const second = [`${money(monthToDate(u.result), cur, true)} spent this month`];
     if (g.overage > 0.005) second.push(h('span', { class: 'warn-text' }, ` · ${money(g.overage, cur, true)} beyond credits`));
     return h('div', {}, h('div', { class: 'meta' }, h('span', {}, left), h('span', { class: 'right' }, right)),
@@ -355,19 +357,33 @@ function detail(p, u) {
   }
   if (facts.length) out.push(h('div', { class: 'facts' }, facts));
   // With more than one credit, show how each is doing so the split is clear.
-  if (g && g.kind === 'credits' && !g.fromApi && (g.grants || []).length > 1) {
+  const prods = window.Credits.productsFor(p.type);
+  if (g && g.kind === 'credits' && !g.fromApi && ((g.grants || []).length > 1 || (g.grants || []).some((x) => x.monthly || x.covers))) {
+    const when = (gr) => (gr.monthly && gr.renews ? `refills ${shortDate(gr.renews)}`
+      : gr.expires ? (gr.daysLeft < 1 ? 'expires today' : `expires in ${days(gr.daysLeft)}`) : 'no expiry');
+    const what = (gr) => (prods && gr.covers ? (gr.covers.includes('claude_code') ? '' : ' · no Claude Code') : '');
     out.push(h('div', { class: 'facts grants-list', 'aria-label': 'Credits' },
       g.grants.map((gr) => [
-        h('span', { class: 'k' }, gr.label || 'Credit',
-          h('span', { class: 'sub' }, gr.expires ? (gr.daysLeft < 1 ? 'expires today' : `expires in ${days(gr.daysLeft)}`) : 'no expiry')),
+        h('span', { class: 'k' }, gr.label || 'Credit', h('span', { class: 'sub' }, when(gr) + what(gr))),
         h('span', { class: 'v' }, `${money(gr.left, r?.currency)} of ${money(gr.amount, r?.currency, true)}`),
       ]).flat()));
   }
+  // Claude Code spend in the period shown, so it's clear which credit paid for it.
+  if (prods && g && g.kind === 'credits' && r?.daily?.some((d) => d.by)) {
+    const code = r.daily.reduce((a, d) => a + (Number(d.by?.claude_code) || 0), 0);
+    if (code > 0.005 && (g.grants || []).some((x) => x.covers && !x.covers.includes('claude_code'))) {
+      out.push(h('div', { class: 'facts' },
+        h('span', { class: 'k' }, `Claude Code since ${shortDate(u.since || todayYmd())}`,
+          h('span', { class: 'sub' }, `not paid from ${(g.grants.find((x) => x.covers && !x.covers.includes('claude_code')) || {}).label || 'plan credits'}`)),
+        h('span', { class: 'v' }, money(code, r?.currency))));
+    }
+  }
   const t = KINDS()[p.type];
   if ((t?.kind === 'spend' || p.options?.manual) && !(g && g.fromApi)) {
-    const hasCredits = (p.gauge.grants || []).some((x) => Number(x.amount) > 0);
+    const hasCredits = (p.gauge.grants || []).some((x) => Number(x.amount) > 0 || (x.repeat === 'monthly' && Number(x.total) > 0));
     out.push(h('div', { class: 'card-links' },
       h('button', { class: 'link', onclick: () => startCredits(p, { another: hasCredits }) }, hasCredits ? 'Add another credit' : 'Add credits'),
+      g && g.kind === 'credits' && hasCredits ? h('button', { class: 'link', onclick: () => startCredits(p, { match: true }) }, 'Match billing page') : null,
       g && g.kind === 'credits' ? h('button', { class: 'link', onclick: () => { tab = 'platforms'; detailId = p.id; setView('settings'); } }, 'Edit credits') : null,
       t.usageUrl ? h('button', { class: 'link', onclick: () => widget.openLink(t.usageUrl) }, `${t.usageLabel || 'Open usage'} ↗`) : null));
   }
@@ -652,26 +668,53 @@ function gaugeSections(p, t) {
     out.push(section('Gauge', rows));
     if (!(g.source === 'api' && t.hasBalanceApi)) {
       g.grants = g.grants || [];
+      const prods = window.Credits.productsFor(p.type);
       const grants = g.grants.map((gr, i) => {
         const set = (k) => (e) => { gr[k] = e.target.value || null; save(); };
         const setReceived = (e) => { gr.received = e.target.value || todayYmd(); gr.asOf = dayBefore(gr.received); save(); };
         const name = gr.label || `Credit ${i + 1}`;
+        const lbl = (text) => h('span', { class: 'lbl' }, text);
+        const date = (key, label) => h('input', { type: 'date', value: gr[key] || '', 'aria-label': label, oninput: set(key), onchange: set(key) });
+        const monthly = gr.repeat === 'monthly';
+        const rows = monthly
+          ? [lbl('Each month (USD)'), num(gr.total, (v) => { gr.total = v; save(); }, { 'aria-label': 'Monthly amount in US dollars' }),
+             lbl('Refills on'), date('renewOn', 'Next refill date'),
+             lbl('Left (USD)'), num(gr.amount, (v) => { gr.amount = v; if (v != null) gr.asOf = gr.asOf || todayYmd(); save(); }, { 'aria-label': 'Amount left in US dollars', placeholder: 'Full' }),
+             lbl('As of'), date('asOf', 'As of date')]
+          : [...(gr.received
+              ? [lbl('Amount (USD)'), num(gr.amount, (v) => { gr.amount = v; save(); }, { 'aria-label': 'Credit amount in US dollars' }),
+                 lbl('Received'), h('input', { type: 'date', value: gr.received, 'aria-label': 'Date received', oninput: setReceived, onchange: setReceived })]
+              : [lbl('Amount left (USD)'), num(gr.amount, (v) => { gr.amount = v; save(); }, { 'aria-label': 'Amount left in US dollars' }),
+                 lbl('As of'), date('asOf', 'As of date')]),
+             lbl('Expires'), date('expires', 'Expiry date')];
         return h('div', { class: 'grant', role: 'group', 'aria-label': name },
           h('div', { class: 'gl' },
-            h('input', { type: 'text', value: gr.label || '', placeholder: 'Name, e.g. Free monthly credit', 'aria-label': 'Credit name', oninput: set('label'), onchange: set('label') }),
+            h('input', { type: 'text', value: gr.label || '', placeholder: 'Name, e.g. Monthly API credit', 'aria-label': 'Credit name', oninput: set('label'), onchange: set('label') }),
             iconBtn('close', `Remove ${name}`, () => { g.grants.splice(i, 1); save(); renderSettings(); })),
-          ...(gr.received
-            ? [h('span', { class: 'lbl' }, 'Amount (USD)'), num(gr.amount, (v) => { gr.amount = v; save(); }, { 'aria-label': 'Credit amount in US dollars' }),
-               h('span', { class: 'lbl' }, 'Received'), h('input', { type: 'date', value: gr.received, 'aria-label': 'Date received', oninput: setReceived, onchange: setReceived })]
-            : [h('span', { class: 'lbl' }, 'Amount left (USD)'), num(gr.amount, (v) => { gr.amount = v; save(); }, { 'aria-label': 'Amount left in US dollars' }),
-               h('span', { class: 'lbl' }, 'As of'), h('input', { type: 'date', value: gr.asOf || '', 'aria-label': 'As of date', oninput: set('asOf'), onchange: set('asOf') })]),
-          h('span', { class: 'lbl' }, 'Expires'), h('input', { type: 'date', value: gr.expires || '', 'aria-label': 'Expiry date', oninput: set('expires'), onchange: set('expires') }));
+          ...rows,
+          lbl('Refills every month'), sw(monthly, (v) => {
+            if (v) {
+              gr.repeat = 'monthly';
+              gr.total = gr.total ?? gr.amount;
+              gr.renewOn = gr.renewOn || (gr.expires ? new Date(new Date(gr.expires + 'T00:00:00Z').getTime() + 864e5).toISOString().slice(0, 10) : todayYmd());
+              delete gr.received;
+            } else {
+              delete gr.repeat;
+              gr.expires = gr.expires || null;
+            }
+            save(); renderSettings();
+          }, 'Refills every month'),
+          prods ? lbl('Usable in Claude Code') : null,
+          prods ? sw(!Array.isArray(gr.covers) || gr.covers.includes('claude_code'), (v) => { if (v) delete gr.covers; else gr.covers = [...prods.api]; save(); }, 'Usable in Claude Code') : null);
       });
+      if (g.grants.length) grants.push(h('button', { class: 'cell tap', onclick: () => startCredits(p, { match: true }) }, h('span', { class: 'name' }, h('span', { class: 'link' }, 'Match billing page…'))));
       if (t.billingUrl) grants.push(h('button', { class: 'cell tap', onclick: () => widget.openLink(t.billingUrl) }, h('span', { class: 'name' }, `${t.billingLabel || `Open ${t.name} billing`} ↗`)));
       if (t.usageUrl) grants.push(h('button', { class: 'cell tap', onclick: () => widget.openLink(t.usageUrl) }, h('span', { class: 'name' }, `${t.usageLabel} ↗`)));
       grants.push(h('button', { class: 'cell tap', onclick: () => { g.grants.push(creditGrant(null, todayYmd(), null, '')); save(); renderSettings(); } },
         h('span', { class: 'name', style: null }, h('span', { class: 'link' }, 'Add credit'))));
-      out.push(section('Credits', grants, 'Enter each credit from the vendor’s billing page. Spend from the day it was received comes off the credit that expires first. Changes save as you type.'));
+      out.push(section('Credits', grants, prods
+        ? 'Enter each credit from the billing page. Spend comes off the credit that expires first, and only credits usable in Claude Code pay for Claude Code. Changes save as you type.'
+        : 'Enter each credit from the vendor’s billing page. Spend from the day it was received comes off the credit that expires first. Changes save as you type.'));
       out.push(creditsDone(p));
     }
   }
@@ -1117,6 +1160,7 @@ function newQuiz(p, opts = {}) {
   const focus = p.gauge.mode === 'credits' && credits.length ? 'credits' : p.gauge.limit ? 'limit' : 'spend';
   const q = { pid: p.id, step: credits.length ? 'more' : 'free', hist: [], credits, draft: null, focus, limit: p.gauge.limit ?? '', spent: p.options?.manualSpent ?? '', ans: {}, onDone: opts.onDone || null, onSkip: opts.onSkip || null, onBack: opts.onBack || null };
   if (opts.another && credits.length) { q.hist.push(snap(q)); q.step = 'kind'; }
+  if (opts.match) q.step = 'match';
   return q;
 }
 // Open the questionnaire from the widget or Settings.
@@ -1169,42 +1213,121 @@ function answer(key, value, title, sub, onpick) {
 function laterLink() {
   return h('button', { class: 'link center', onclick: qSkip }, 'I’ll set this up later');
 }
-function creditLine(c) {
-  const bits = [money(Number(c.amount), null, true), c.kind === 'free' ? 'free' : 'left'];
-  const exp = c.expires ? `expires ${new Date(c.expires + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: c.expires.slice(0, 4) === todayYmd().slice(0, 4) ? undefined : 'numeric' })}` : 'no expiry';
-  return `${bits.join(' ')} · ${exp}`;
+function shortDate(ymdStr) {
+  return new Date(ymdStr + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: ymdStr.slice(0, 4) === todayYmd().slice(0, 4) ? undefined : 'numeric' });
 }
+function creditLine(c) {
+  const amt = Number(c.left ?? c.amount ?? c.total);
+  if (c.monthly) return `${money(Number(c.total ?? amt), null, true)} a month · refills on day ${Number((c.renewOn || '').slice(8, 10)) || '?'}`;
+  const bits = [money(amt, null, true), 'left'];
+  return `${bits.join(' ')} · ${c.expires ? `expires ${shortDate(c.expires)}` : 'no expiry'}`;
+}
+// The Claude products a credit can be limited to (only Claude reports spend per product).
+const PRODUCT_INFO = (type) => window.Credits.productsFor(type);
 function creditForm(p, t, kind) {
   const q = wiz.quiz;
-  const d = q.draft || { kind, amount: '', received: todayYmd(), expires: '' };
-  q.draft = d;
+  const prods = PRODUCT_INFO(p.type);
   const free = kind === 'free';
-  const go_ = h('button', { class: 'btn primary large', disabled: Number(d.amount) > 0 ? null : true }, 'Continue');
-  const amt = h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', class: 'w-full', id: 'q-amt', placeholder: free ? 'e.g. 200' : 'e.g. 35.50', value: d.amount,
-    oninput: (e) => { d.amount = e.target.value; go_.disabled = !(Number(d.amount) > 0); },
-    onkeydown: (e) => { if (e.key === 'Enter' && Number(d.amount) > 0) go_.click(); } });
+  const d = q.draft || (free
+    ? { kind, left: '', monthly: !!prods, total: prods ? '200' : '', renewOn: '', expires: '', codeToo: false }
+    : { kind, amount: '', expires: '' });
+  q.draft = d;
+  const go_ = h('button', { class: 'btn primary large' }, 'Continue');
+  const valid = () => (free
+    ? (d.monthly ? Number(d.total) > 0 && !!d.renewOn && (d.left === '' || Number(d.left) >= 0) : Number(d.left) > 0)
+    : Number(d.amount) > 0);
+  const check = () => { go_.disabled = valid() ? null : true; };
+  check();
+  const numIn = (id, key, placeholder) => h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', class: 'w-full', id, placeholder, value: d[key] ?? '',
+    oninput: (e) => { d[key] = e.target.value; check(); },
+    onkeydown: (e) => { if (e.key === 'Enter' && valid()) go_.click(); } });
+  const dateIn = (id, key, attrs = {}) => h('input', { type: 'date', id, class: 'w-full', value: d[key] || '', ...attrs, oninput: (e) => { d[key] = e.target.value; check(); } });
+  const label = (id, text) => h('label', { class: 'field-label', for: id }, text);
   go_.addEventListener('click', () => {
-    const credits = [...q.credits, { ...d, amount: Number(d.amount) }];
-    qGo(free && !q.loop ? 'bought' : 'more', { credits, draft: null });
+    if (!valid()) return;
+    const c = free
+      ? { kind, left: d.left, monthly: d.monthly, total: d.total, renewOn: d.renewOn, expires: d.monthly ? '' : d.expires,
+          covers: prods && !d.codeToo ? [...prods.api] : undefined, label: d.monthly ? (prods ? 'Monthly API credit' : 'Monthly credit') : undefined }
+      : { kind, amount: Number(d.amount), expires: d.expires };
+    qGo(free && !q.loop ? 'bought' : 'more', { credits: [...q.credits, c], draft: null });
   });
-  const fields = [
-    h('label', { class: 'field-label', for: 'q-amt' }, free ? 'Amount (USD)' : 'Left today (USD)'), amt,
-    h('div', { class: 'two' },
-      free ? h('div', {}, h('label', { class: 'field-label', for: 'q-rec' }, 'When did you get it?'),
-        h('input', { type: 'date', id: 'q-rec', class: 'w-full', max: todayYmd(), value: d.received, oninput: (e) => { d.received = e.target.value || todayYmd(); } })) : null,
-      h('div', { class: free ? '' : 'span-2' }, h('label', { class: 'field-label', for: 'q-exp' }, 'When does it expire?'),
-        h('input', { type: 'date', id: 'q-exp', class: 'w-full', min: todayYmd(), value: d.expires, oninput: (e) => { d.expires = e.target.value; } }))),
-    h('p', { class: 'hint' }, free
-      ? 'Leave the expiry empty if it doesn’t expire. Spend from the day you got it comes off this credit.'
-      : `${t.name}’s billing page shows what’s left. Leave the expiry empty if it doesn’t expire.`),
-  ];
-  setTimeout(() => { if (amt.isConnected) amt.focus({ preventScroll: true }); }, 0);
+  const redraw = () => go('credits', wiz.i);
+  let first;
+  const fields = [];
+  if (free) {
+    fields.push(h('div', { class: 'field-label' }, 'Does it refill every month?'),
+      seg([['yes', 'Yes, monthly'], ['no', 'No, one-off']], d.monthly ? 'yes' : 'no', (v) => { d.monthly = v === 'yes'; redraw(); }, 'Does it refill every month?', false));
+    first = numIn('q-left', 'left', 'e.g. 62.82');
+    fields.push(label('q-left', d.monthly ? 'Left today (USD, optional)' : 'Left today (USD)'), first);
+    if (d.monthly) {
+      fields.push(h('div', { class: 'two' },
+        h('div', {}, label('q-total', 'Each month (USD)'), numIn('q-total', 'total', 'e.g. 200')),
+        h('div', {}, label('q-renew', 'Next refill'), dateIn('q-renew', 'renewOn', { min: todayYmd() }))));
+    } else {
+      fields.push(h('div', { class: 'two' },
+        h('div', {}, label('q-total', 'Started with (optional)'), numIn('q-total', 'total', 'e.g. 200')),
+        h('div', {}, label('q-exp', 'Expires'), dateIn('q-exp', 'expires', { min: todayYmd() }))));
+    }
+    if (prods) {
+      fields.push(h('div', { class: 'field-label' }, 'Can you use it in Claude Code?'),
+        seg([['no', 'No'], ['yes', 'Yes']], d.codeToo ? 'yes' : 'no', (v) => { d.codeToo = v === 'yes'; redraw(); }, 'Can you use it in Claude Code?', false));
+    }
+    fields.push(h('p', { class: 'hint' }, d.monthly
+      ? `The billing page shows what’s left and when it expires; it refills on that day. ${prods ? 'Plan credits from Max, Ultra and Team can’t be used in Claude Code.' : ''}`.trim()
+      : 'Leave the expiry empty if it doesn’t expire.'));
+  } else {
+    first = numIn('q-amt', 'amount', 'e.g. 35.50');
+    fields.push(label('q-amt', 'Left today (USD)'), first,
+      label('q-exp', 'When does it expire?'), dateIn('q-exp', 'expires', { min: todayYmd() }),
+      h('p', { class: 'hint' }, `${t.name}’s billing page shows what’s left. Leave the expiry empty if it doesn’t expire.`));
+  }
+  setTimeout(() => { if (first.isConnected && !first.value) first.focus({ preventScroll: true }); }, 0);
   return [
-    wizHead(free ? `How much did ${t.name} give you?` : 'How much is left today?', free ? null : 'Open the billing page and copy the balance.'),
-    !free ? h('div', { class: 'card-step' }, billingButton(t)) : null,
+    wizHead(free ? 'How much of it is left today?' : 'How much is left today?', 'Open the billing page and copy what it shows.'),
+    h('div', { class: 'card-step' }, billingButton(t)),
     h('div', { class: 'credit-form q-form' }, fields),
-    free && t.billingUrl ? h('div', { class: 'card-step' }, billingButton(t)) : null,
     h('div', { class: 'setup-actions' }, go_, laterLink()),
+  ];
+}
+// "Match billing page": type what the vendor shows left now, and counting starts again from there.
+function matchStep(p, t) {
+  const q = wiz.quiz;
+  const now = (U[p.id]?.gauge?.grants) || [];
+  const list = (p.gauge.grants || []).filter((g) => Number(g.amount) > 0 || (g.repeat === 'monthly' && Number(g.total) > 0));
+  q.matchVals = q.matchVals || {};
+  const save_ = h('button', { class: 'btn primary large' }, 'Save');
+  const any = () => Object.values(q.matchVals).some((v) => v !== '' && Number(v) >= 0);
+  const check = () => { save_.disabled = any() ? null : true; };
+  check();
+  const rows = list.map((g, i) => {
+    const shown = now.find((x) => x.label === g.label);
+    const id = `m-${i}`;
+    return h('div', { class: 'cell stack' },
+      h('label', { class: 'lbl', for: id }, g.label || `Credit ${i + 1}`,
+        shown ? h('span', { class: 'sub' }, ` · Tokentank has ${money(shown.left, null)}`) : null),
+      h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', id, class: 'w-full match-in', placeholder: 'Left now (USD)', value: q.matchVals[i] ?? '',
+        oninput: (e) => { q.matchVals[i] = e.target.value; check(); },
+        onkeydown: (e) => { if (e.key === 'Enter' && any()) save_.click(); } }));
+  });
+  save_.addEventListener('click', async () => {
+    if (!any()) return;
+    let k = 0;
+    p.gauge.grants = (p.gauge.grants || []).map((g) => {
+      if (!list.includes(g)) return g;
+      const v = q.matchVals[k++];
+      return v === '' || v == null || !(Number(v) >= 0) ? g : window.Credits.match(g, Number(v));
+    });
+    p.expanded = true;
+    await save(true);
+    leaveWizard();
+    showSaved('Matched');
+  });
+  setTimeout(() => { const f = $('#setup input[type=number]'); if (f && !f.value) f.focus({ preventScroll: true }); }, 0);
+  return [
+    wizHead('Match the billing page', 'Type what the billing page shows left for each credit now. Tokentank counts on from there.'),
+    h('div', { class: 'card-step' }, billingButton(t)),
+    section(null, rows, 'Leave a box empty to keep that credit as it is.'),
+    h('div', { class: 'setup-actions' }, save_, h('button', { class: 'link center', onclick: qSkip }, 'Cancel')),
   ];
 }
 function creditsStep() {
@@ -1216,7 +1339,7 @@ function creditsStep() {
   const top = [inSetup && !wiz.from ? progress(2) : null, h('p', { class: 'eyebrow-step' }, `${t.name} · Credits`)];
   if (q.step === 'free') {
     return [...top,
-      wizHead(`Is ${t.name} giving you any free credits?`, 'For example a monthly grant, a promotion or a startup program.'),
+      wizHead(`Is ${t.name} giving you any free credits?`, 'For example monthly credits from your plan, a promotion or a startup program.'),
       section(null, [
         answer('free', 'yes', 'Yes', 'I’ll tell you how much and when.', () => qGo('free-form', { draft: null, loop: false })),
         answer('free', 'no', 'No', null, () => qGo('bought', { loop: false })),
@@ -1233,6 +1356,7 @@ function creditsStep() {
       h('div', { class: 'setup-actions' }, laterLink())];
   }
   if (q.step === 'free-form') return [...top, ...creditForm(p, t, 'free')];
+  if (q.step === 'match') return [...top, ...matchStep(p, t)];
   if (q.step === 'bought-form') return [...top, ...creditForm(p, t, 'bought')];
   if (q.step === 'more') {
     const names = Q.names(q.credits);
