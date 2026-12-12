@@ -37,7 +37,12 @@ const TYPES = {
     kind: 'spend',
     keyLabel: 'Management key',
     keyHint: '',
-    keyUrl: 'https://console.x.ai',
+    // xAI's docs say Settings > Management Keys, but in December 2026 many accounts
+    // don't show that page, so setup offers typing the numbers in first.
+    keyUrl: 'https://docs.grok.com/developers/management-api-guide',
+    keyLinkLabel: 'Open xAI’s management key guide',
+    billingUrl: 'https://console.x.ai/team/default/billing',
+    manualFirst: true,
     teamUrl: 'https://console.x.ai/team/default/settings/team',
     hasBalanceApi: true,
     impl: xai,
@@ -57,7 +62,7 @@ const TYPES = {
     kind: 'balance',
     keyLabel: 'API key',
     keyHint: 'starts with sk-',
-    keyUrl: 'https://platform.deepseek.com',
+    keyUrl: 'https://platform.deepseek.com/api_keys',
     impl: deepseek,
   },
   kimi: {
@@ -66,7 +71,7 @@ const TYPES = {
     kind: 'balance',
     keyLabel: 'API key',
     keyHint: 'from platform.kimi.ai',
-    keyUrl: 'https://platform.kimi.ai',
+    keyUrl: 'https://platform.kimi.ai/console/api-keys',
     impl: kimi,
   },
   elevenlabs: {
@@ -75,7 +80,7 @@ const TYPES = {
     kind: 'quota',
     keyLabel: 'API key',
     keyHint: '',
-    keyUrl: 'https://elevenlabs.io/app',
+    keyUrl: 'https://elevenlabs.io/app/developers/api-keys',
     impl: elevenlabs,
   },
   together: {
@@ -84,7 +89,7 @@ const TYPES = {
     kind: 'spend',
     keyLabel: 'Organization API key',
     keyHint: '',
-    keyUrl: 'https://api.together.ai',
+    keyUrl: 'https://api.together.ai/settings/organization/~current/api-keys',
     impl: together,
   },
   fireworks: {
@@ -93,7 +98,7 @@ const TYPES = {
     kind: 'spend',
     keyLabel: 'API key',
     keyHint: '',
-    keyUrl: 'https://app.fireworks.ai',
+    keyUrl: 'https://app.fireworks.ai/settings/users/api-keys',
     extraField: { key: 'accountId', label: 'Account ID', placeholder: 'your Fireworks account ID' },
     impl: fireworks,
   },
@@ -114,7 +119,7 @@ const GUIDES = {
     'Sign in to the Claude Console. The Admin keys page opens.',
     'Click "Create admin key", give it a name and an expiry, then click Add.',
     'Copy the key (it starts with sk-ant-admin). It is shown only once.',
-    'No Admin keys page? Admin keys need an organization and the admin role. Set one up under Settings > Organization.',
+    'No Admin keys page? Admin keys need an organization and the admin role. Set one up under Settings > Organization (platform.claude.com/settings/organization).',
   ],
   openai: [
     'Sign in to the OpenAI platform. The Admin keys page opens.',
@@ -122,9 +127,9 @@ const GUIDES = {
     'Copy the key (it starts with sk-admin-). It is shown only once. This is not a normal API key.',
   ],
   xai: [
-    'Sign in to the xAI console.',
-    'Open Settings > Management Keys and click "Create management key". This is not a normal API key.',
-    'Copy the key and paste it below. The widget finds your Team ID from the key.',
+    'xAI\'s guide says to open Settings > Management Keys in the console and click "Create management key". This is not a normal API key.',
+    'Many accounts don\'t show that page yet. If yours doesn\'t, go back and type your numbers in instead.',
+    'Copy the key and paste it below. Tokentank finds your Team ID from the key.',
   ],
   openrouter: [
     'Sign in to OpenRouter. The Management keys page opens.',
@@ -132,28 +137,28 @@ const GUIDES = {
     'Copy the key. A normal API key won\'t work: the balance needs a management key.',
   ],
   deepseek: [
-    'Sign in to the DeepSeek platform.',
-    'Open the API keys section and create a new key.',
+    'Sign in to the DeepSeek platform. The API keys page opens.',
+    'Click "Create new API key" and give it a name.',
     'Copy the key (it starts with sk-). It is shown only once.',
   ],
   kimi: [
-    'Sign in to the Kimi platform (platform.kimi.ai).',
-    'Open the API keys section and create a new key.',
+    'Sign in to the Kimi platform. The API keys page opens.',
+    'Create a new key and give it a name.',
     'Copy the key. Keys from the China site (platform.kimi.com) won\'t work here.',
   ],
   elevenlabs: [
-    'Sign in to ElevenLabs.',
-    'Open your profile or Settings, then API keys, and create a key.',
-    'If it asks for permissions, allow reading your user and subscription info.',
+    'Sign in to ElevenLabs. The API Keys page opens (MCP and API > API Keys).',
+    'Create a key. If you limit its scope, allow reading your user and subscription.',
+    'Copy the key. Personal keys need a full seat; on a team, a workspace admin can make a service account key.',
   ],
   together: [
-    'Sign in to Together AI.',
-    'Open Settings > API keys and create an organization key, not a project key.',
-    'Copy the key and paste it below.',
+    'Sign in to Together AI. The Organization API Keys page opens.',
+    'Click "Create key". Only organization admins can, and not on the Limited tier.',
+    'Copy the key (it starts with tgo_v1_). A project key (tgp_v1_) won\'t work.',
   ],
   fireworks: [
-    'Sign in to Fireworks AI.',
-    'Open Settings > API keys and create a key.',
+    'Sign in to Fireworks AI. The API keys page opens.',
+    'Create a key and give it a name.',
     'Copy the key, and your account ID from your account settings.',
   ],
 };

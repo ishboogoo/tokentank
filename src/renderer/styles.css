@@ -56,6 +56,10 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; background: transparent; overflow: hidden; }
+/* The card never grows past the window: the list or settings scroll inside it. */
+#app { display: flex; flex-direction: column; max-height: calc(100vh - 12px); }
+#app > header, #app > footer { flex: none; }
+#list, #settings, #setup { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 body {
   font: 13px/18px -apple-system, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Meiryo UI", system-ui, sans-serif;
   color: var(--label);
@@ -129,6 +133,7 @@ button { font: inherit; color: inherit; }
 
 .meta { color: var(--secondary); font-size: 11px; line-height: 14px; display: flex; justify-content: space-between; gap: 8px; }
 .meta .right { text-align: right; }
+.meta-2 { margin-top: 2px; }
 .warn-text { color: var(--warn); }
 .high-text { color: var(--critical); }
 .row.pending { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--secondary); padding-top: 9px; padding-bottom: 10px; }
@@ -160,7 +165,9 @@ button { font: inherit; color: inherit; }
 .foot::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; height: 1px; background: var(--separator); }
 
 /* ---------- settings & setup: inset grouped lists ---------- */
-#settings, #setup { padding: 0 12px 14px; max-height: 640px; overflow-y: auto; overflow-x: hidden; user-select: text; }
+#settings, #setup { padding: 0 12px 14px; user-select: text; }
+#list::-webkit-scrollbar { width: 6px; }
+#list::-webkit-scrollbar-thumb { background: var(--fill); border-radius: 3px; }
 #settings::-webkit-scrollbar, #setup::-webkit-scrollbar { width: 6px; }
 #settings::-webkit-scrollbar-thumb, #setup::-webkit-scrollbar-thumb { background: var(--fill); border-radius: 3px; }
 
@@ -304,3 +311,10 @@ input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px;
 .setup-title:focus { outline: none; }
 .cell.stack .segmented { margin: 0; }
 .cell.stack > .lbl { max-width: none; }
+
+.credit-form { display: grid; gap: 6px; margin: -8px 0 18px; }
+.credit-form .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
+.credit-form .two > div { display: grid; gap: 6px; min-width: 0; }
+.credit-form input[type="date"], .credit-form input[type="number"] { width: 100%; text-align: left; }
+.detail > .link { justify-self: start; }
+.field input[type="number"] { width: 100%; text-align: left; min-height: 32px; padding: 6px 10px; }

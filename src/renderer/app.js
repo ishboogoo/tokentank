@@ -123,12 +123,21 @@ function save(now = false) {
   clearTimeout(saveTimer);
   applyLook();
   const run = async () => {
-    S = await widget.saveSettings(S);
+    mergeFromApp(await widget.saveSettings(S));
     renderHeader();
   };
   if (now) return run();
   saveTimer = setTimeout(run, 350);
   return null;
+}
+// The app's reply to a save carries fields only it knows (which keys are stored,
+// update status). Copy those in, but keep our own objects, so a click handler made
+// before the save still changes the live settings and not a stale copy.
+const APP_FIELDS = ['keys', 'about', 'secureStorage', 'types', 'demo', 'startStep', 'os'];
+function mergeFromApp(fresh) {
+  if (!fresh) return;
+  for (const k of APP_FIELDS) if (k in fresh) S[k] = fresh[k];
+  S.alwaysOnTop = fresh.alwaysOnTop;
 }
 function plat(id) {
   return S.platforms.find((p) => p.id === id);
@@ -255,6 +264,11 @@ function metaLine(p, u) {
   const left = [];
   const right = [];
   if (!g) return null;
+  if (p.options?.manual) {
+    const d = p.options.manualAsOf ? new Date(p.options.manualAsOf + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
+    return h('div', { class: 'meta' }, h('span', {}, d ? `Typed in on ${d}` : 'Typed in by you'),
+      h('span', { class: 'right' }, h('button', { class: 'link', onclick: () => { tab = 'platforms'; detailId = p.id; setView('settings'); } }, 'Update')));
+  }
   const cur = u.result?.currency;
   if (g.kind === 'quota') {
     left.push(`${compact(g.used)} of ${compact(g.total)} ${g.unit} used`);
@@ -273,10 +287,15 @@ function metaLine(p, u) {
   } else if (g.needsSetup) {
     left.push(h('button', { class: 'link', onclick: () => { tab = 'platforms'; detailId = p.id; setView('settings'); } }, 'Add your credits'));
   } else {
-    const expiring = p.show.daysLeft && ins.daysLeft != null;
-    left.push(`${money(monthToDate(u.result), u.result?.currency, true)} spent${expiring ? '' : ' this month'}`);
-    if (expiring)
-      right.push(h('span', { class: ins.daysLeft <= (S.alerts.expiryDays || 7) ? 'warn-text' : '' }, `${money(ins.expiringAmount)} expires in ${days(ins.daysLeft)}`));
+    // Credits: lead with what's left of what, and when it runs out; spend comes second.
+    if (g.total) left.push(`of ${money(g.total, cur, true)}`);
+    const exp = g.nextExpiry;
+    if (exp && exp.daysLeft != null)
+      right.push(h('span', { class: exp.daysLeft <= (S.alerts.expiryDays || 7) ? 'warn-text' : '' }, `expires in ${days(exp.daysLeft)}`));
+    const second = [`${money(monthToDate(u.result), cur, true)} spent this month`];
+    if (g.overage > 0.005) second.push(h('span', { class: 'warn-text' }, ` · ${money(g.overage, cur, true)} beyond credits`));
+    return h('div', {}, h('div', { class: 'meta' }, h('span', {}, left), h('span', { class: 'right' }, right)),
+      h('div', { class: 'meta meta-2' }, h('span', {}, second)));
   }
   return h('div', { class: 'meta' }, h('span', {}, left), h('span', { class: 'right' }, right));
 }
@@ -295,7 +314,7 @@ function detail(p, u) {
     if (r.spend > 0) fact('Charged beyond the plan', money(r.spend), 'warn-text');
   } else if (r && g) {
     if (g.kind === 'credits' && !g.needsSetup) {
-      if (!g.fromApi) fact('Used from credits', money(r.spend));
+      if (!g.fromApi && g.total != null && g.remaining != null) fact('Used from credits', money(Math.max(0, g.total - g.remaining)));
       if (g.overage > 0.005) fact('Paid on top of credits', money(g.overage), 'warn-text');
       if (p.show.daysLeft && ins.perDayToUseUp != null) fact('Daily pace to use them up', money(ins.perDayToUseUp));
       if (p.show.daysLeft && ins.wouldWaste > 0.005) fact('Would go unused at your pace', money(ins.wouldWaste), 'warn-text');
@@ -311,6 +330,8 @@ function detail(p, u) {
     }
   }
   if (facts.length) out.push(h('div', { class: 'facts' }, facts));
+  if (g && g.kind === 'spend' && KINDS()[p.type]?.kind === 'spend' && !p.options?.manual)
+    out.push(h('button', { class: 'link', onclick: () => addCredits(p) }, 'Add credits'));
   if (p.show.breakdown && r && r.items.length) {
     const top = r.items.slice(0, 5);
     const max = top[0].usd || 1;
@@ -353,7 +374,9 @@ function row(p) {
       'aria-expanded': String(!!p.expanded),
       'aria-controls': `detail-${p.id}`,
       onclick: () => {
-        p.expanded = !p.expanded;
+        const live = plat(p.id);
+        if (!live) return;
+        live.expanded = !live.expanded;
         save();
         renderList();
       },
@@ -449,6 +472,7 @@ function section(title, rows, footer) {
 }
 function statusText(p) {
   const t = S.types[p.type] || {};
+  if (p.options?.manual) return 'Typed in';
   if (t.keyLabel && !S.keys[p.id] && !S.demo) return 'Not connected';
   if (!p.enabled) return 'Off';
   return 'On';
@@ -495,6 +519,19 @@ function servicesTab() {
   ];
 }
 
+// Switch a service to credits and open its page with a new credit ready to fill in.
+function addCredits(p) {
+  const live = plat(p.id) || p;
+  live.gauge = { ...live.gauge, mode: 'credits', source: 'manual', grants: [...(live.gauge.grants || []), creditGrant(null, todayYmd(), null, 'Credits')] };
+  save(true);
+  tab = 'platforms';
+  detailId = live.id;
+  setView('settings');
+  requestAnimationFrame(() => {
+    const inputs = $('#settings').querySelectorAll('.grant input[type="number"]');
+    if (inputs.length) inputs[inputs.length - 1].focus();
+  });
+}
 function openDetail(id) {
   detailId = id;
   renderSettings();
@@ -502,6 +539,20 @@ function openDetail(id) {
 }
 
 function connectionRows(p, t) {
+  if (p.options?.manual) {
+    const credits = p.gauge.mode === 'credits';
+    const today = new Date().toISOString().slice(0, 10);
+    return [
+      credits
+        ? cell('Credit left (USD)', num(p.gauge.grants?.[0]?.amount, (v) => {
+            p.gauge.grants = [{ label: 'Prepaid credits', amount: v, asOf: today, expires: p.gauge.grants?.[0]?.expires || null }];
+            p.options.manualAsOf = today; save();
+          }))
+        : cell('Spent this month (USD)', num(p.options.manualSpent, (v) => { p.options.manualSpent = v; p.options.manualAsOf = today; save(); })),
+      t.billingUrl ? h('button', { class: 'cell tap', onclick: () => widget.openLink(t.billingUrl) }, h('span', { class: 'name' }, `Open ${t.name}’s Usage & Billing ↗`)) : null,
+      t.keyLabel ? h('button', { class: 'cell tap', onclick: () => { setupState[p.id] = { useKey: true }; startWizard('connect', { queue: [p.id], from: { view: 'settings', detailId: p.id } }); } }, h('span', { class: 'name' }, 'Use a management key instead')) : null,
+    ];
+  }
   if (!t.keyLabel) {
     return [cell('Spent so far (USD)', num(p.options.manualSpent, (v) => { p.options.manualSpent = v; save(); }))];
   }
@@ -525,10 +576,21 @@ function gaugeSections(p, t) {
   // Same words as the setup wizard's question.
   const rows = [h('div', { class: 'cell stack' }, h('span', { class: 'lbl' }, `How do you pay ${t.name}?`),
     seg([['spend', 'Monthly bill'], ['credits', 'Prepaid credits']], g.mode, (v) => { g.mode = v; save(); renderSettings(); }, 'How you pay', false))];
+  // Typed-in numbers: the amount lives under Connection, so there's nothing else to set here.
+  if (p.options?.manual) {
+    return [section('Gauge', [h('div', { class: 'cell stack' }, h('span', { class: 'lbl' }, `How do you pay ${t.name}?`),
+      seg([['spend', 'Monthly bill'], ['credits', 'Prepaid credits']], g.mode, (v) => {
+        g.mode = v;
+        if (v === 'credits') { g.source = 'manual'; g.grants = g.grants?.length ? g.grants : [creditGrant(null, todayYmd(), null, 'Prepaid credits')]; }
+        save(); renderSettings();
+      }, 'How you pay', false))])];
+  }
   const out = [];
   if (g.mode === 'spend') {
     rows.push(cell('Monthly limit (USD)', num(g.limit, (v) => { g.limit = v; save(); }, { placeholder: 'None' })));
     out.push(section('Gauge', rows, 'The bar fills toward your limit and warns at 75% and 90%.'));
+    out.push(section(null, [h('button', { class: 'cell tap', onclick: () => addCredits(p) }, h('span', { class: 'name' }, h('span', { class: 'link' }, 'Add credits…')))],
+      'Got free or prepaid credits? Add them and the bar drains as you use them.'));
   } else {
     if (t.hasBalanceApi) rows.push(cell(`Balance from ${t.name}`, sw(g.source === 'api', (v) => { g.source = v ? 'api' : 'manual'; save(); renderSettings(); })));
     out.push(section('Gauge', rows));
@@ -541,13 +603,16 @@ function gaugeSections(p, t) {
           h('div', { class: 'gl' },
             h('input', { type: 'text', value: gr.label || '', placeholder: 'Name, e.g. Free monthly credit', 'aria-label': 'Credit name', onchange: set('label') }),
             iconBtn('close', `Remove ${name}`, () => { g.grants.splice(i, 1); save(); renderSettings(); })),
-          h('span', { class: 'lbl' }, 'Amount left (USD)'), num(gr.amount, (v) => { gr.amount = v; save(); }, { 'aria-label': 'Amount left in US dollars' }),
-          h('span', { class: 'lbl' }, 'As of'), h('input', { type: 'date', value: gr.asOf || '', 'aria-label': 'As of date', onchange: set('asOf') }),
+          ...(gr.received
+            ? [h('span', { class: 'lbl' }, 'Amount (USD)'), num(gr.amount, (v) => { gr.amount = v; save(); }, { 'aria-label': 'Credit amount in US dollars' }),
+               h('span', { class: 'lbl' }, 'Received'), h('input', { type: 'date', value: gr.received, 'aria-label': 'Date received', onchange: (e) => { gr.received = e.target.value || todayYmd(); gr.asOf = dayBefore(gr.received); save(); } })]
+            : [h('span', { class: 'lbl' }, 'Amount left (USD)'), num(gr.amount, (v) => { gr.amount = v; save(); }, { 'aria-label': 'Amount left in US dollars' }),
+               h('span', { class: 'lbl' }, 'As of'), h('input', { type: 'date', value: gr.asOf || '', 'aria-label': 'As of date', onchange: set('asOf') })]),
           h('span', { class: 'lbl' }, 'Expires'), h('input', { type: 'date', value: gr.expires || '', 'aria-label': 'Expiry date', onchange: set('expires') }));
       });
-      grants.push(h('button', { class: 'cell tap', onclick: () => { g.grants.push({ label: '', amount: null, asOf: new Date().toISOString().slice(0, 10), expires: null }); save(); renderSettings(); } },
+      grants.push(h('button', { class: 'cell tap', onclick: () => { g.grants.push(creditGrant(null, todayYmd(), null, '')); save(); renderSettings(); } },
         h('span', { class: 'name', style: null }, h('span', { class: 'link' }, 'Add credit'))));
-      out.push(section('Credits', grants, 'Enter what’s left on a date, from the vendor’s billing page. Later spend comes off the credit that expires first.'));
+      out.push(section('Credits', grants, 'Enter each credit from the vendor’s billing page. Spend from the day it was received comes off the credit that expires first.'));
     }
   }
   return out;
@@ -668,6 +733,7 @@ const KEY_CHECKS = {
     ? 'This looks like a normal OpenAI API key. You need an Admin key, which starts with sk-admin-.'
     : 'OpenAI Admin keys start with sk-admin-. Check you copied the right key.'),
   deepseek: (k) => (k.startsWith('sk-') ? null : 'DeepSeek keys start with sk-. Check you copied the right key.'),
+  together: (k) => (k.startsWith('tgp_') ? 'This is a project key. You need an organization key, which starts with tgo_v1_.' : null),
 };
 function keyWarning(type, key) {
   const k = key.trim();
@@ -698,7 +764,7 @@ function leaveWizard() {
   } else setView('list');
 }
 function needsKey(p) {
-  if (S.demo) return false;
+  if (S.demo || p.options?.manual) return false;
   return !!(S.types[p.type] || {}).keyLabel && !S.keys[p.id];
 }
 function go(step, i = 0) {
@@ -792,6 +858,19 @@ function connectStep() {
   const next = () => (last ? (wiz.from ? leaveWizard() : go('done')) : go('connect', wiz.i + 1));
   const count = wiz.queue.length > 1 ? `${t.name} · ${wiz.i + 1} of ${wiz.queue.length}` : null;
 
+  if (p.options.manual && !st.useKey) {
+    return [
+      wiz.from ? null : progress(2),
+      h('div', { class: 'success', role: 'status' },
+        h('span', { class: 'badge' }, icon('check')),
+        h('h2', { class: 'setup-title' }, `${t.name} is set up`),
+        h('p', { class: 'setup-sub' }, 'Update the number in Settings whenever you check the console.')),
+      h('div', { class: 'setup-actions' },
+        h('button', { class: 'btn primary large', onclick: next }, last ? (wiz.from ? 'Done' : 'Next') : `Next: ${plat(wiz.queue[wiz.i + 1])?.name || 'next service'}`)),
+    ];
+  }
+  if (t.manualFirst && !S.keys[p.id] && !st.useKey) return manualStep(p, t, st, next, count);
+
   if (S.keys[p.id] && !st.replace) {
     // Success: say so, show the first number, and ask the one question that shapes the gauge.
     return [
@@ -800,12 +879,9 @@ function connectStep() {
         h('span', { class: 'badge' }, icon('check')),
         h('h2', { class: 'setup-title' }, `${t.name} is connected`),
         h('p', { class: 'setup-sub' }, connectedLine(p, U[p.id]))),
-      t.kind === 'spend' ? section(`How do you pay ${t.name}?`, [
-        payOption(p, 'spend', 'Monthly bill', 'You’re billed after you use it.'),
-        payOption(p, 'credits', 'Prepaid credits', 'You buy credits first, then use them up.'),
-      ], p.gauge.mode === 'credits' ? 'You’ll add your credit amounts in Settings. The widget shows you where.' : 'You can set a monthly limit later in Settings.') : null,
+      ...(t.kind === 'spend' && !(t.hasBalanceApi && p.gauge.source === 'api') ? creditQuestion(p, t, st) : []),
       h('div', { class: 'setup-actions' },
-        h('button', { class: 'btn primary large', onclick: next }, last ? (wiz.from ? 'Done' : 'Next') : `Next: ${plat(wiz.queue[wiz.i + 1])?.name || 'next service'}`)),
+        h('button', { class: 'btn primary large', onclick: () => { if (saveCreditAnswer(p, st)) next(); } }, last ? (wiz.from ? 'Done' : 'Next') : `Next: ${plat(wiz.queue[wiz.i + 1])?.name || 'next service'}`)),
     ];
   }
 
@@ -847,7 +923,7 @@ function connectStep() {
   keyIn.addEventListener('paste', () => setTimeout(() => { keyIn.value = cleanKey(keyIn.value); setupDraft[p.id] = keyIn.value; check(); }, 0));
   keyIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && keyIn.value.trim()) connectBtn.click(); });
   connectBtn.addEventListener('click', async () => {
-    setupState[p.id] = { busy: true };
+    setupState[p.id] = { busy: true, useKey: st.useKey };
     renderSetup();
     const extra = Object.fromEntries(Object.entries(extras).map(([k, el]) => [k, el.value]));
     const r = await widget.testKey(p.id, cleanKey(setupDraft[p.id]), extra);
@@ -855,7 +931,7 @@ function connectStep() {
       delete setupDraft[p.id];
       setupState[p.id] = { ok: true, spend: r.spend };
       S = await widget.getSettings();
-    } else setupState[p.id] = { ok: false, msg: r.error, needTeam: /Team ID|recognise this account/i.test(r.error || '') && !!t.teamUrl };
+    } else setupState[p.id] = { ok: false, useKey: st.useKey, msg: r.error, needTeam: /Team ID|recognise this account/i.test(r.error || '') && !!t.teamUrl };
     renderSetup();
   });
   check();
@@ -867,19 +943,112 @@ function connectStep() {
     wizHead(`Connect ${t.name}`, `Tokentank reads your usage with ${/^[aeiou]/i.test(t.keyLabel) ? 'an' : 'a'} ${t.keyLabel}. It’s a different key from the one your apps use.`),
     h('div', { class: 'card-step' },
       h('ol', { class: 'steps' }, (t.guide || []).map((g) => h('li', {}, g))),
-      h('button', { class: 'btn w-full', onclick: () => widget.openLink(t.keyUrl) }, `Open ${t.name}’s key page ↗`)),
+      h('button', { class: 'btn w-full', onclick: () => widget.openLink(t.keyUrl) }, `${t.keyLinkLabel || `Open ${t.name}’s key page`} ↗`)),
     h('div', { class: 'field' },
       h('div', { class: 'field-row' }, h('label', { class: 'field-label', for: keyIn.id }, t.keyLabel), reveal),
       keyIn, warn, ...extraFields,
       st.ok === false && st.msg ? h('div', { class: 'form-error', role: 'alert' }, icon('alert'), h('span', {}, st.msg)) : null),
     h('div', { class: 'setup-actions' },
       connectBtn,
-      h('button', { class: 'link center', onclick: () => { delete setupState[p.id]; next(); } }, st.replace ? 'Keep the current key' : 'Skip this one for now')),
+      t.manualFirst && !st.replace
+        ? h('button', { class: 'link center', onclick: () => { setupState[p.id] = {}; renderSetup(); } }, 'Type the numbers in instead')
+        : h('button', { class: 'link center', onclick: () => { delete setupState[p.id]; next(); } }, st.replace ? 'Keep the current key' : 'Skip this one for now')),
     h('p', { class: 'hint' }, 'The key is encrypted and stored only on this computer.'),
   ];
 }
 
-function payOption(p, mode, title, sub) {
+// For a service whose usage can't be read with a key you can get today (Grok in
+// December 2026): open its billing page and type in one number.
+function manualStep(p, t, st, next, count) {
+  const credits = p.gauge.mode === 'credits';
+  const amount = h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', class: 'w-full', id: `amt-${p.id}`, placeholder: '0.00', value: st.amount ?? '' });
+  const saveBtn = h('button', { class: 'btn primary large', disabled: amount.value === '' ? true : null }, 'Save');
+  amount.addEventListener('input', () => { setupState[p.id] = { ...st, amount: amount.value }; saveBtn.disabled = amount.value === ''; });
+  amount.addEventListener('keydown', (e) => { if (e.key === 'Enter' && amount.value !== '') saveBtn.click(); });
+  saveBtn.addEventListener('click', async () => {
+    const v = Number(amount.value);
+    if (!Number.isFinite(v) || v < 0) return;
+    const today = new Date().toISOString().slice(0, 10);
+    p.options = { ...p.options, manual: true, manualAsOf: today };
+    if (credits) {
+      p.gauge = { ...p.gauge, mode: 'credits', source: 'manual', grants: [{ label: 'Prepaid credits', amount: v, asOf: today, expires: null }] };
+      p.options.manualSpent = 0;
+    } else {
+      p.gauge = { ...p.gauge, mode: 'spend' };
+      p.options.manualSpent = v;
+    }
+    p.enabled = true;
+    delete setupState[p.id];
+    await save(true);
+    widget.refresh().then((u) => { U = u; if (view === 'setup') renderSetup(); });
+    renderSetup();
+  });
+  return [
+    wiz.from ? null : progress(2),
+    count ? h('p', { class: 'eyebrow-step' }, count) : null,
+    wizHead(`Connect ${t.name}`, `xAI doesn’t currently let most accounts create the management key Tokentank needs to read usage. Until it does, type in what the console shows. It takes a few seconds.`),
+    section(`How do you pay ${t.name}?`, [
+      payOption(p, 'spend', 'Monthly bill', 'You’re billed after you use it.'),
+      payOption(p, 'credits', 'Prepaid credits', 'You buy credits first, then use them up.'),
+    ]),
+    h('div', { class: 'card-step' },
+      h('button', { class: 'btn w-full', onclick: () => widget.openLink(t.billingUrl) }, `Open ${t.name}’s Usage & Billing ↗`)),
+    h('div', { class: 'field' },
+      h('label', { class: 'field-label', for: amount.id }, credits ? 'Credit left (USD)' : 'Spent this month (USD)'),
+      amount),
+    h('div', { class: 'setup-actions' },
+      saveBtn,
+      h('button', { class: 'link center', onclick: () => { setupState[p.id] = { useKey: true }; renderSetup(); } }, 'I have a management key')),
+    h('p', { class: 'hint' }, 'Tokentank can’t check typed-in numbers, so update them when you look at the console.'),
+  ];
+}
+
+// "Do you have prepaid or free credits?" Most vendors' APIs don't report credit
+// balances, so we ask once, right after connecting, while the user is on the vendor's site.
+const todayYmd = () => new Date().toISOString().slice(0, 10);
+const dayBefore = (ymdStr) => new Date(new Date(ymdStr + 'T12:00:00Z').getTime() - 864e5).toISOString().slice(0, 10);
+function creditGrant(amount, received, expires, label = 'Credits') {
+  // Spend from the day it was received onward comes off the credit.
+  return { label, amount, received, asOf: dayBefore(received), expires: expires || null };
+}
+function creditQuestion(p, t, st) {
+  const c = st.credit || { has: p.gauge.mode === 'credits', amount: '', received: todayYmd(), expires: '' };
+  const setC = (patch, rerender = false) => { const cur = setupState[p.id]?.credit || c; setupState[p.id] = { ...setupState[p.id], credit: { ...cur, ...patch } }; if (rerender) renderSetup(); };
+  const rows = [
+    payOption(p, 'spend', 'No, I pay a monthly bill', 'The bar fills up toward a limit you choose.', () => setC({ has: false }, true), !c.has),
+    payOption(p, 'credits', 'Yes, I have credits', 'Prepaid or free. The bar drains as you use them.', () => setC({ has: true }, true), c.has),
+  ];
+  const fields = c.has ? h('div', { class: 'credit-form' },
+    h('label', { class: 'field-label', for: `cr-amt-${p.id}` }, 'Credit amount (USD)'),
+    h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', id: `cr-amt-${p.id}`, class: 'w-full', placeholder: 'e.g. 200', value: c.amount, oninput: (e) => setC({ amount: e.target.value }) }),
+    h('div', { class: 'two' },
+      h('div', {}, h('label', { class: 'field-label', for: `cr-rec-${p.id}` }, 'Received'),
+        h('input', { type: 'date', id: `cr-rec-${p.id}`, class: 'w-full', value: c.received, oninput: (e) => setC({ received: e.target.value || todayYmd() }) })),
+      h('div', {}, h('label', { class: 'field-label', for: `cr-exp-${p.id}` }, 'Expires (if it does)'),
+        h('input', { type: 'date', id: `cr-exp-${p.id}`, class: 'w-full', value: c.expires, oninput: (e) => setC({ expires: e.target.value }) }))),
+    st.creditError ? h('div', { class: 'form-error', role: 'alert' }, icon('alert'), h('span', {}, st.creditError)) : null,
+    h('p', { class: 'hint' }, `${t.name} doesn’t report credit balances, so find the amount on its billing page. Only spend from the day you received it counts against it.`)) : null;
+  return [section(`Do you have prepaid or free credits on ${t.name}?`, rows), fields];
+}
+function saveCreditAnswer(p, stAtRender) {
+  const st = setupState[p.id] || stAtRender; // typed values live here, not in the render-time copy
+  const c = st.credit;
+  if (!c) return true; // untouched: keep what the service already has
+  if (!c.has) { p.gauge = { ...p.gauge, mode: 'spend' }; save(); return true; }
+  const amount = Number(c.amount);
+  if (!(amount > 0)) { setupState[p.id] = { ...st, creditError: 'Enter the credit amount, or choose “No”.' }; renderSetup(); return false; }
+  p.gauge = { ...p.gauge, mode: 'credits', source: 'manual', grants: [creditGrant(amount, c.received || todayYmd(), c.expires || null)] };
+  delete setupState[p.id];
+  save(true).then(() => widget.refresh().then((u) => { U = u; }));
+  return true;
+}
+
+function payOption(p, mode, title, sub, onpick, selected) {
+  if (onpick) {
+    return h('button', { class: `pick ${selected ? 'on' : ''}`, role: 'radio', 'aria-checked': String(!!selected), onclick: onpick },
+      h('span', { class: 'pick-text' }, h('span', { class: 'name' }, title), h('span', { class: 'sub' }, sub)),
+      h('span', { class: 'tick', 'aria-hidden': 'true' }, selected ? icon('check') : null));
+  }
   const on = p.gauge.mode === mode;
   return h('button', {
     class: `pick ${on ? 'on' : ''}`, role: 'radio', 'aria-checked': String(on),
@@ -964,9 +1133,17 @@ function renderSetup() {
 }
 
 // ---------- layout ----------
+// Ask for the height the content wants. The app caps it at the space left on the
+// screen; the card then scrolls inside instead of being cut off.
 function fit() {
-  requestAnimationFrame(() => widget.setHeight(document.getElementById('app').getBoundingClientRect().height + 12));
+  requestAnimationFrame(() => {
+    const app = document.getElementById('app');
+    const panel = [$('#list'), $('#settings'), $('#setup')].find((el) => el && !el.hidden);
+    const extra = panel ? panel.scrollHeight - panel.clientHeight : 0;
+    widget.setHeight(app.getBoundingClientRect().height + Math.max(0, extra) + 12);
+  });
 }
+new ResizeObserver(() => fit()).observe(document.getElementById('app'));
 
 function render() {
   applyLook();
@@ -1010,7 +1187,7 @@ document.addEventListener('keydown', (e) => {
     if (where === 'settings' && view !== 'setup') { detailId = null; setView('settings'); }
   });
   widget.on('settings', (s) => {
-    S = s;
+    mergeFromApp(s);
     renderHeader();
   });
   render();

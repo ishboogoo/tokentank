@@ -24,7 +24,7 @@ const FAKE_VENDORS = process.env.TOKENTANK_FAKE_VENDORS === '1' && !app.isPackag
 // Only these vendor pages may be opened from the widget ("Where do I get this key?").
 const SAFE_LINKS = new Set(
   Object.values(TYPES)
-    .flatMap((t) => [t.keyUrl, t.teamUrl])
+    .flatMap((t) => [t.keyUrl, t.teamUrl, t.billingUrl])
     .concat([REPO_URL, RELEASES_URL, `${REPO_URL}/issues`])
     .filter(Boolean)
 );
@@ -150,6 +150,9 @@ function publicSettings() {
           keyHint: t.keyHint,
           keyUrl: t.keyUrl,
           teamUrl: t.teamUrl || null,
+          billingUrl: t.billingUrl || null,
+          manualFirst: !!t.manualFirst,
+          keyLinkLabel: t.keyLinkLabel || null,
           extraField: t.extraField || null,
           guide: GUIDES[k] || [],
           hasBalanceApi: !!t.hasBalanceApi,
@@ -187,6 +190,8 @@ async function fetchOne(p) {
   const type = TYPES[p.type];
   if (!type) throw new Error('Unknown platform type');
   const args = { key: null, options: p.options, gauge: p.gauge, start, end, type: p.type };
+  // A service whose numbers you type in (for example Grok while xAI hides management keys).
+  if (p.options && p.options.manual) return { result: await TYPES.manual.impl.fetchUsage(args), rangeKey, start };
   if ((DEMO || FAKE_VENDORS) && p.type !== 'manual') return { result: await demo.fetchUsage(args), rangeKey, start };
   if (type.keyLabel) args.key = await keys.get(p.id);
   return { result: await type.impl.fetchUsage(args), rangeKey, start };
@@ -348,6 +353,7 @@ function registerIpc() {
       if (FAKE_VENDORS && /wrong/.test(clean)) throw Object.assign(new Error('rejected'), { status: 401 });
       const result = FAKE_VENDORS ? await demo.fetchUsage(args) : await type.impl.fetchUsage(args);
       await keys.set(id, clean);
+      delete options.manual; // a working key replaces typed-in numbers
       store.set({
         ...s,
         platforms: s.platforms.map((x) => (x.id === id ? { ...x, enabled: true, options } : x)),

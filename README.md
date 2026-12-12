@@ -27,6 +27,7 @@ Tokentank puts every balance in one small window that stays on screen. It fills 
 
 - **Spend that fills up** toward a monthly limit you choose, with a month-end forecast.
 - **Credits that drain down**, from the vendor's balance where it has one, or from credits you add with their expiry dates.
+- **Credits you add**: most vendors don't report credit balances, so setup asks for each credit's amount, date received and expiry, then counts only spend from that day. The widget leads with "$X left of $200, expires in N days".
 - **Expiring credits**: days left, the daily pace to use them up, and how much would go unused.
 - **Spending spikes**: spend per hour against your usual pace, with a notification when it jumps (a looping agent, say).
 - **Split by** model, project/workspace or API key.
@@ -41,7 +42,7 @@ Tokentank puts every balance in one small window that stays on screen. It fills 
 |---|---|---|
 | Claude (Anthropic API) | Admin API key | Spend by model, workspace or key |
 | OpenAI API | Admin key | Spend by model, project or key |
-| Grok (xAI API) | Management key | Spend by model or key, prepaid balance |
+| Grok (xAI API) | Management key, or type numbers in | Spend by model or key, prepaid balance. Many xAI accounts can't create a management key yet ([#8](https://github.com/ishboogoo/tokentank/issues/8)), so setup starts with typing in what the console shows. |
 | OpenRouter | Management key | Balance (credits bought minus used) |
 | DeepSeek | API key | Balance, in your account's currency |
 | Kimi (Moonshot AI) | API key | Balance |
@@ -90,9 +91,10 @@ The setup screen walks you through each one. In short:
 
 - **Claude:** [Admin keys](https://platform.claude.com/keys/admin-keys) › Create admin key. Needs the admin role in a Console organization.
 - **OpenAI:** [Admin keys](https://platform.openai.com/settings/organization/admin-keys) › Create new admin key. Organization owners only.
-- **Grok:** [console.x.ai](https://console.x.ai) › Settings › Management Keys › Create management key. Tokentank reads your Team ID from the key.
+- **Grok:** xAI's [guide](https://docs.grok.com/developers/management-api-guide) says Settings › Management Keys › Create management key, but many accounts don't show that page yet. Setup lets you type in the numbers from [Usage & Billing](https://console.x.ai/team/default/billing) instead.
 - **OpenRouter:** [Management keys](https://openrouter.ai/settings/management-keys) › Create New Key (Read only, if offered).
-- **DeepSeek, Kimi, ElevenLabs, Together AI, Fireworks:** the API keys section of each console. Together needs an organization key, not a project key; Fireworks also needs your account ID.
+- **DeepSeek:** [API keys](https://platform.deepseek.com/api_keys). **Kimi:** [API keys](https://platform.kimi.ai/console/api-keys). **ElevenLabs:** [API keys](https://elevenlabs.io/app/developers/api-keys).
+- **Together AI:** [Organization API keys](https://api.together.ai/settings/organization/~current/api-keys) (admins only; a project key won't work). **Fireworks:** [API keys](https://app.fireworks.ai/settings/users/api-keys), plus your account ID.
 
 ## Development
 
