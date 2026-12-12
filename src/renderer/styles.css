@@ -318,3 +318,4 @@ input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px;
 .credit-form input[type="date"], .credit-form input[type="number"] { width: 100%; text-align: left; }
 .detail > .link { justify-self: start; }
 .field input[type="number"] { width: 100%; text-align: left; min-height: 32px; padding: 6px 10px; }
+.update-cell > .btn { align-self: flex-start; }

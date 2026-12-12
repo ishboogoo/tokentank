@@ -25,7 +25,7 @@ const FAKE_VENDORS = process.env.TOKENTANK_FAKE_VENDORS === '1' && !app.isPackag
 const SAFE_LINKS = new Set(
   Object.values(TYPES)
     .flatMap((t) => [t.keyUrl, t.teamUrl, t.billingUrl])
-    .concat([REPO_URL, RELEASES_URL, `${REPO_URL}/issues`])
+    .concat([REPO_URL, RELEASES_URL, `${RELEASES_URL}/latest`, `${REPO_URL}/issues`])
     .filter(Boolean)
 );
 
@@ -102,14 +102,20 @@ function showWindow() {
   win.focus();
 }
 
-function createTray() {
-  tray = new Tray(trayImage());
-  tray.setToolTip('Tokentank');
-  const menu = Menu.buildFromTemplate([
+function updateMenuItem() {
+  const u = updateState;
+  if (u.status === 'ready') return { label: `Restart to update to ${u.version}`, click: installUpdate };
+  if (u.status === 'available') return { label: `Download version ${u.version}…`, click: () => shell.openExternal(`${RELEASES_URL}/latest`) };
+  if (u.status === 'downloading') return { label: `Downloading version ${u.version}…`, enabled: false };
+  return { label: 'Check for updates…', click: () => { showAbout(); checkForUpdates(true); } };
+}
+function buildTrayMenu() {
+  if (!tray) return;
+  tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Show Tokentank', click: showWindow },
     { label: 'Settings…', click: () => { showWindow(); send('navigate', 'settings'); } },
     { label: 'Refresh now', click: () => refresh(true) },
-    { label: 'Check for updates', click: () => checkForUpdates(true), enabled: canAutoUpdate() },
+    updateMenuItem(),
     {
       label: 'Always on top',
       type: 'checkbox',
@@ -118,8 +124,16 @@ function createTray() {
     },
     { type: 'separator' },
     { label: 'Quit Tokentank', click: () => app.quit() },
-  ]);
-  tray.setContextMenu(menu);
+  ]));
+}
+function showAbout() {
+  showWindow();
+  send('navigate', 'about');
+}
+function createTray() {
+  tray = new Tray(trayImage());
+  tray.setToolTip('Tokentank');
+  buildTrayMenu();
   tray.on('click', () => (win.isVisible() ? win.hide() : showWindow()));
 }
 
@@ -247,8 +261,43 @@ function applyLoginItem() {
   app.setLoginItemSettings({ openAtLogin: !!(s.launchAtLogin && s.firstRunDone) });
 }
 
-// ---------- updates (GitHub Releases via electron-updater) ----------
+// ---------- updates ----------
+// The installed app updates itself from GitHub Releases (electron-updater).
+// The zip and portable copies can't replace themselves, so they only ask GitHub
+// whether a newer version exists and send you to its download page.
 let updateState = { status: 'idle', message: '' };
+function setUpdate(status, message = '', version = null) {
+  updateState = { status, message, version };
+  send('settings', publicSettings());
+  buildTrayMenu();
+}
+function installUpdate() {
+  if (updater && updateState.status === 'ready') updater.quitAndInstall();
+}
+function newer(a, b) {
+  const pa = String(a).replace(/^v/, '').split('.').map(Number);
+  const pb = String(b).replace(/^v/, '').split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  return false;
+}
+async function checkLatestRelease() {
+  setUpdate('checking', 'Checking for updates…');
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    const res = await fetch('https://api.github.com/repos/ishboogoo/tokentank/releases/latest', {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Tokentank' },
+      signal: ctrl.signal,
+    }).finally(() => clearTimeout(timer));
+    if (!res.ok) throw new Error(String(res.status));
+    const tag = String((await res.json()).tag_name || '');
+    const latest = tag.replace(/^v/, '');
+    if (latest && newer(latest, app.getVersion())) setUpdate('available', `Version ${latest} is available.`, latest);
+    else setUpdate('current', 'You have the latest version.');
+  } catch {
+    setUpdate('error', 'Couldn’t check for updates right now. Check your internet connection.');
+  }
+}
 function canAutoUpdate() {
   // Only the installed build carries app-update.yml; the zip and portable builds don't.
   const fs = require('fs');
@@ -261,27 +310,27 @@ function getUpdater() {
   updater = require('electron-updater').autoUpdater;
   updater.autoDownload = true;
   updater.autoInstallOnAppQuit = true;
-  const set = (status, message = '') => {
-    updateState = { status, message };
-    send('settings', publicSettings());
-  };
-  updater.on('checking-for-update', () => set('checking', 'Checking for updates…'));
-  updater.on('update-not-available', () => set('current', 'You have the latest version.'));
-  updater.on('update-available', (i) => set('downloading', `Downloading version ${i.version}…`));
-  updater.on('update-downloaded', (i) => set('ready', `Version ${i.version} is ready. It installs when you quit Tokentank.`));
-  updater.on('error', () => set('error', 'Couldn’t check for updates right now.'));
+  let pending = null;
+  updater.on('checking-for-update', () => setUpdate('checking', 'Checking for updates…'));
+  updater.on('update-not-available', () => setUpdate('current', 'You have the latest version.'));
+  updater.on('update-available', (i) => { pending = i.version; setUpdate('downloading', `Downloading version ${i.version}…`, i.version); });
+  updater.on('download-progress', (p) => setUpdate('downloading', `Downloading version ${pending}… ${Math.round(p.percent || 0)}%`, pending));
+  updater.on('update-downloaded', (i) => setUpdate('ready', `Version ${i.version} is ready to install.`, i.version));
+  updater.on('error', () => setUpdate('error', 'Couldn’t check for updates right now. Check your internet connection.'));
   return updater;
 }
 async function checkForUpdates(manual = false) {
-  if (!canAutoUpdate()) {
-    if (manual) shell.openExternal(RELEASES_URL);
+  if (DEMO || !app.isPackaged) {
+    if (manual) setUpdate('error', 'Updates are off while running from source or in demo mode.');
     return;
   }
   if (!manual && store.get().autoUpdate === false) return;
+  if (['downloading', 'ready'].includes(updateState.status)) return;
+  if (!canAutoUpdate()) return checkLatestRelease();
   try {
     await getUpdater().checkForUpdates();
   } catch {
-    updateState = { status: 'error', message: 'Couldn’t check for updates right now.' };
+    setUpdate('error', 'Couldn’t check for updates right now. Check your internet connection.');
   }
 }
 
@@ -401,9 +450,7 @@ function registerIpc() {
     await checkForUpdates(true);
     return publicSettings();
   });
-  ipcMain.on('update:install', () => {
-    if (updater && updateState.status === 'ready') updater.quitAndInstall();
-  });
+  ipcMain.on('update:install', installUpdate);
   ipcMain.on('window:ontop', (_e, on) => setOnTop(!!on));
   ipcMain.on('open:link', (_e, url) => {
     if (SAFE_LINKS.has(url)) shell.openExternal(url);

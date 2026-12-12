@@ -57,7 +57,9 @@ Cost data isn't real time: vendors publish it with a delay of up to a few hours.
 
 ## Install
 
-**Windows:** download `Tokentank-Setup-x.y.z.exe` from [Releases](https://github.com/ishboogoo/tokentank/releases) and run it. It adds a Start menu entry, starts with Windows if you leave that on, appears in Settings › Apps for uninstalling, and updates itself from GitHub Releases. Prefer no install? Use `Tokentank-x.y.z-portable.exe` (no auto-update).
+**Windows:** download `Tokentank-Setup-x.y.z.exe` from [Releases](https://github.com/ishboogoo/tokentank/releases) and run it. It adds a Start menu entry, starts with Windows if you leave that on, appears in Settings › Apps for uninstalling, and updates itself from GitHub Releases. Prefer no install? Use `Tokentank-x.y.z-portable.exe`: it tells you when a new version is out, but you download it yourself.
+
+**Updates:** the installed app checks GitHub Releases, downloads new versions in the background and shows **Restart to update**. You can also press **Check for updates** in Settings › About or the tray menu.
 
 Until releases are code-signed, Windows SmartScreen may say "Windows protected your PC" the first time. Click **More info › Run anyway**.
 

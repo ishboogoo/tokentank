@@ -423,6 +423,14 @@ function renderList() {
     );
   } else {
     list.replaceChildren(...enabled.map(row));
+    const up = S.about?.update || {};
+    if (up.status === 'ready' || up.status === 'available') {
+      list.append(h('div', { class: 'row pending' },
+        h('span', {}, up.status === 'ready' ? `Version ${up.version} is ready` : `Version ${up.version} is available`),
+        up.status === 'ready'
+          ? h('button', { class: 'link', onclick: () => widget.installUpdate() }, 'Restart to update')
+          : h('button', { class: 'link', onclick: () => widget.openLink(`${S.about.releasesUrl}/latest`) }, 'Download')));
+    }
     if (waiting.length) list.append(h('div', { class: 'row pending' },
       h('span', {}, waiting.length > 1 ? `${waiting.length} services aren’t connected yet` : `${waiting[0].name} isn’t connected yet`),
       h('button', { class: 'link', onclick: connectWaiting }, 'Connect')));
@@ -660,24 +668,31 @@ function alertsTab() {
   ];
 }
 
-function aboutTab() {
+function updateRows() {
   const a = S.about || {};
   const up = a.update || {};
-  const updateRows = a.canAutoUpdate
-    ? [
-        cell('Update automatically', sw(S.autoUpdate !== false, (v) => { S.autoUpdate = v; save(); })),
-        h('div', { class: 'cell' },
-          h('span', { class: up.status === 'error' ? 'hint high-text' : 'hint' }, up.message || ''),
-          up.status === 'ready'
-            ? h('button', { class: 'btn primary', onclick: () => widget.installUpdate() }, 'Restart to Update')
-            : h('button', { class: 'btn', onclick: async () => { S = await widget.checkForUpdates(); renderSettings(); } }, 'Check for Updates')),
-      ]
-    : [h('button', { class: 'cell tap', onclick: () => widget.openLink(a.releasesUrl) }, h('span', { class: 'name' }, 'Get the latest version'), h('span', { class: 'chev' }, icon('chev')))];
+  const busy = up.status === 'checking' || up.status === 'downloading';
+  const check = h('button', { class: 'btn', disabled: busy ? true : null, onclick: async () => { mergeFromApp(await widget.checkForUpdates()); renderSettings(); } }, busy ? (up.status === 'downloading' ? 'Downloading…' : 'Checking…') : 'Check for updates');
+  const action = up.status === 'ready'
+    ? h('button', { class: 'btn primary', onclick: () => widget.installUpdate() }, 'Restart to update')
+    : up.status === 'available'
+    ? h('button', { class: 'btn primary', onclick: () => widget.openLink(`${a.releasesUrl}/latest`) }, 'Download')
+    : check;
+  const status = up.message || (a.canAutoUpdate ? 'Updates download in the background.' : '');
+  const rows = [h('div', { class: 'cell stack update-cell' }, h('span', { class: up.status === 'error' ? 'high-text' : '' }, status || `You have version ${a.version || '?'}.`), action)];
+  rows.push(cell(a.canAutoUpdate ? 'Update automatically' : 'Check automatically', sw(S.autoUpdate !== false, (v) => { S.autoUpdate = v; save(); })));
+  const foot = a.canAutoUpdate
+    ? 'New versions install themselves when you restart Tokentank.'
+    : 'This copy (zip or portable) can’t update itself. Download the new version when one is out, or install Tokentank once with the installer and later updates install themselves.';
+  return section('Updates', rows, foot);
+}
+function aboutTab() {
+  const a = S.about || {};
   return [
     section(null, [h('div', { class: 'about-head' }, h('img', { src: '../../assets/icon.png', alt: '' }),
       h('div', {}, h('div', { class: 'about-name' }, 'Tokentank'), h('div', { class: 'hint' }, `Version ${a.version || '?'}${S.demo ? ' · Demo' : ''}`)))],
       'AI spend and credits, always on top. Free and open source under the MIT licence.'),
-    section('Updates', updateRows),
+    updateRows(),
     section('Privacy', [h('div', { class: 'cell' }, h('span', { class: 'hint' }, 'Keys are encrypted on this computer and only sent to each vendor’s own API. No accounts, no tracking, no servers of ours.'))]),
     section(null, [
       h('button', { class: 'cell tap', onclick: () => widget.openLink(a.repoUrl) }, h('span', { class: 'name' }, 'Source code on GitHub'), h('span', { class: 'chev' }, icon('chev'))),
@@ -1185,10 +1200,13 @@ document.addEventListener('keydown', (e) => {
   });
   widget.on('navigate', (where) => {
     if (where === 'settings' && view !== 'setup') { detailId = null; setView('settings'); }
+    if (where === 'about' && view !== 'setup') { detailId = null; tab = 'about'; setView('settings'); }
   });
   widget.on('settings', (s) => {
     mergeFromApp(s);
     renderHeader();
+    if (view === 'settings' && tab === 'about' && !detailId) renderSettings();
+    if (view === 'list') renderList();
   });
   render();
   setInterval(() => view === 'list' && renderList(), 60 * 1000);
