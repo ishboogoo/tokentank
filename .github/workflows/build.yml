@@ -1,14 +1,14 @@
 # Builds Tokentank on GitHub's machines.
-#  - Push a tag like v0.3.0: builds Windows (installer + portable) and macOS,
-#    and publishes them to a GitHub Release. Installed copies update from there.
+#  Builds Windows (installer + portable) and macOS. Installed copies update
+#  from the published GitHub Release.
 #  - Run by hand from the Actions tab: builds and uploads the files as artifacts.
 #    Tick "Make a draft release" to also put them in a draft GitHub Release for the
 #    version in package.json. Check it, then press Publish release: that creates the tag.
 name: Build
 
+# Releases are made from a draft (see CONTRIBUTING.md), so publishing one,
+# which creates its tag, doesn't start a second build.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       publish:
@@ -40,7 +40,7 @@ jobs:
       # electron-builder can open two drafts when several files upload at once,
       # so make the release first and let every upload join it.
       - name: Make sure the draft release exists
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
+        if: inputs.publish
         shell: bash
         run: |
           v="v$(node -p "require('./package.json').version")"
@@ -50,15 +50,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build (and publish on a tag) for Windows
+      - name: Build (and add to the draft release) for Windows
         if: runner.os == 'Windows'
-        run: npx electron-builder --win nsis portable --x64 --publish ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.publish) && 'always' || 'never' }}
+        run: npx electron-builder --win nsis portable --x64 --publish ${{ inputs.publish && 'always' || 'never' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build (and publish on a tag) for macOS
+      - name: Build (and add to the draft release) for macOS
         if: runner.os == 'macOS'
-        run: npx electron-builder --mac dmg zip --publish ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.publish) && 'always' || 'never' }}
+        run: npx electron-builder --mac dmg zip --publish ${{ inputs.publish && 'always' || 'never' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
