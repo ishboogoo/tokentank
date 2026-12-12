@@ -5,8 +5,10 @@ const fs = require('fs');
 const path = require('path');
 const palette = require('../docs/brand/source/make_palette.js');
 
-const css = fs.readFileSync(path.join(__dirname, '../src/renderer/styles.css'), 'utf8');
-const svgSource = fs.readFileSync(path.join(__dirname, '../docs/brand/source/make_svgs.py'), 'utf8');
+// Windows checkouts can turn line endings into CRLF; compare with plain LF.
+const read = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8').replace(/\r\n/g, '\n');
+const css = read('../src/renderer/styles.css');
+const svgSource = read('../docs/brand/source/make_svgs.py');
 
 function vars(block) {
   const out = {};
