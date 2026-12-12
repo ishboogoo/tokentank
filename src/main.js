@@ -9,6 +9,8 @@ const { rangeFor, ymd } = require('./core/periods');
 const { computeGauge } = require('./core/gauge');
 const { computeInsights, pendingAlerts } = require('./core/insights');
 const budgets = require('./core/budgets');
+const report = require('./core/report');
+const { writeXlsx } = require('./core/xlsx');
 const { fitHeight } = require('./core/windowfit');
 const I18n = require('./i18n');
 const { T } = I18n;
@@ -429,6 +431,29 @@ function validId(id) {
   return typeof id === 'string' && store.get().platforms.some((p) => p.id === id);
 }
 
+// The last days of daily spend for each service that reports it (History and its export).
+// The export reuses what History just loaded, for 10 minutes, so it doesn't ask the vendors again.
+let historyCache = null;
+async function loadHistory(days = 30, { reuse = false } = {}) {
+  const n = Math.min(Math.max(Number(days) || 30, 1), 90);
+  if (reuse && historyCache && historyCache.days === n && Date.now() - historyCache.at < 10 * 60000) return historyCache.data;
+  const s = store.get();
+  const end = new Date();
+  const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()) - (n - 1) * 864e5);
+  const out = await Promise.all(s.platforms.filter((p) => p.enabled && !p.options?.manual).map(async (p) => {
+    try {
+      const { result } = await fetchOne(p, { start, end });
+      if (!result.daily || !result.daily.length) return null;
+      return { id: p.id, name: p.name, currency: result.currency || 'USD', daily: result.daily.map(({ date, usd }) => ({ date, usd })), itemDaily: result.itemDaily || {} };
+    } catch (e) {
+      return { id: p.id, name: p.name, error: humanError(e, p) };
+    }
+  }));
+  const data = { start: ymd(start), end: ymd(end), services: out.filter(Boolean) };
+  historyCache = { days: n, at: Date.now(), data };
+  return data;
+}
+
 function registerIpc() {
   ipcMain.handle('settings:get', () => publicSettings());
   ipcMain.handle('settings:save', (_e, next) => {
@@ -510,31 +535,25 @@ function registerIpc() {
   });
   ipcMain.handle('usage:get', () => latest);
   // The last 30 days of daily spend for each service that reports it, for History.
-  ipcMain.handle('history:get', async (_e, days = 30) => {
+  ipcMain.handle('history:get', (_e, days = 30) => loadHistory(days));
+  // Save the spend report: an Excel workbook (several sheets) or a plain CSV, as the user picks.
+  ipcMain.handle('history:export', async (_e, days = 30) => {
+    const history = await loadHistory(days, { reuse: true });
     const s = store.get();
-    const end = new Date();
-    const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()) - (Math.min(Math.max(Number(days) || 30, 1), 90) - 1) * 864e5);
-    const out = await Promise.all(s.platforms.filter((p) => p.enabled && !p.options?.manual).map(async (p) => {
-      try {
-        const { result } = await fetchOne(p, { start, end });
-        if (!result.daily || !result.daily.length) return null;
-        return { id: p.id, name: p.name, currency: result.currency || 'USD', daily: result.daily.map(({ date, usd }) => ({ date, usd })), itemDaily: result.itemDaily || {} };
-      } catch (e) {
-        return { id: p.id, name: p.name, error: humanError(e, p) };
-      }
-    }));
-    return { start: ymd(start), end: ymd(end), services: out.filter(Boolean) };
-  });
-  // Save the CSV the window made. Only text, only where the user picks.
-  ipcMain.handle('history:export', async (_e, csv) => {
-    if (typeof csv !== 'string' || csv.length > 5e6) return { ok: false };
+    const stamp = ymd(new Date());
     const { canceled, filePath } = await dialog.showSaveDialog(win, {
       title: T('Export spend history'),
-      defaultPath: path.join(app.getPath('downloads'), `tokentank-spend-${ymd(new Date())}.csv`),
-      filters: [{ name: 'CSV', extensions: ['csv'] }],
+      defaultPath: path.join(app.getPath('downloads'), `tokentank-spend-${stamp}.xlsx`),
+      filters: [{ name: T('Excel workbook'), extensions: ['xlsx'] }, { name: 'CSV', extensions: ['csv'] }],
     });
     if (canceled || !filePath) return { ok: false, canceled: true };
-    fs.writeFileSync(filePath, '\ufeff' + csv, 'utf8'); // BOM so Excel reads it as UTF-8
+    if (/\.csv$/i.test(filePath)) {
+      fs.writeFileSync(filePath, '\ufeff' + report.toCsv(history), 'utf8'); // BOM so Excel reads it as UTF-8
+    } else {
+      const platforms = s.platforms.filter((p) => p.enabled);
+      const sheets = report.buildSheets({ history, platforms, latest, subscriptions: s.subscriptions || [], now: new Date() });
+      fs.writeFileSync(/\.xlsx$/i.test(filePath) ? filePath : `${filePath}.xlsx`, writeXlsx(sheets));
+    }
     return { ok: true, file: path.basename(filePath) };
   });
   ipcMain.handle('usage:refresh', () => refresh(true).then(() => latest));

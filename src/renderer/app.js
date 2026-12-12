@@ -859,7 +859,8 @@ function renderSettings() {
       }, TABS.map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(tab === k), tabindex: tab === k ? '0' : '-1', onclick: () => { tab = k; detailId = null; renderSettings(); } }, l)));
   const body = tab === 'widget' ? widgetTab() : tab === 'platforms' ? servicesTab() : tab === 'alerts' ? alertsTab() : aboutTab();
   const scroll = el.scrollTop;
-  el.replaceChildren(...[tabs, h('div', { role: 'tabpanel' }, body)].filter(Boolean));
+  // The tabs stay at the top while the section under them scrolls.
+  el.replaceChildren(...[tabs ? h('div', { class: 'tabs-bar' }, tabs) : null, h('div', { role: 'tabpanel' }, body)].filter(Boolean));
   el.scrollTop = scroll;
   renderHeader();
   fit();
@@ -995,26 +996,6 @@ function historyChart(rows, colorOf) {
   svg.append(base);
   return svg;
 }
-function csvCell(v) {
-  const s = String(v ?? '');
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-function historyCsv(data) {
-  const lines = [['date', 'service', 'item', 'amount', 'currency'].join(',')];
-  const rows = [];
-  for (const svc of data.services) {
-    if (!svc.daily) continue;
-    const items = Object.entries(svc.itemDaily || {});
-    if (items.length) {
-      for (const [item, days] of items) for (const [date, usd] of Object.entries(days)) rows.push([date, svc.name, item, usd, svc.currency || 'USD']);
-    } else {
-      for (const d of svc.daily) rows.push([d.date, svc.name, 'All', d.usd, svc.currency || 'USD']);
-    }
-  }
-  rows.sort((a, b) => (a[0] === b[0] ? (a[1] === b[1] ? String(a[2]).localeCompare(String(b[2])) : a[1].localeCompare(b[1])) : a[0] < b[0] ? -1 : 1));
-  for (const r of rows) lines.push(r.map((v, i) => (i === 3 ? Number(v).toFixed(6).replace(/0+$/, '').replace(/\.$/, '') : csvCell(v))).join(','));
-  return lines.join('\r\n') + '\r\n';
-}
 function renderHistory() {
   const el = $('#history');
   loadHistory();
@@ -1043,11 +1024,12 @@ function renderHistory() {
       ...d.services.filter((x) => x.error).map((x) => h('p', { class: 'hint warn-text' }, `${x.name}: ${x.error}`)),
       h('div', { class: 'setup-actions' },
         h('button', { class: 'btn primary', onclick: async (e) => {
-          const r = await widget.exportCsv(historyCsv(d));
+          const r = await widget.exportReport(hist.days);
           if (r && r.ok) showSaved(T('Saved {file}', { file: r.file }));
-        } }, T('Export CSV')),
+        } }, T('Export (Excel or CSV)')),
         h('button', { class: 'link center', disabled: hist.loading ? true : null, onclick: () => loadHistory(true) }, hist.loading ? T('Updating…') : T('Refresh'))),
-      h('p', { class: 'hint' }, T('One row per day, service and item, in each service’s own currency. Services you type numbers into, and balance-only services, don’t report daily spend, so they aren’t included. Recent days can still change as vendors finish their numbers.')));
+      h('p', { class: 'hint' }, T('The Excel workbook has a summary, spend per day, spend per model, project or key, and your credits. Choose CSV in the save window for one row per day, service and item instead.')),
+      h('p', { class: 'hint' }, T('Amounts are in each service’s own currency. Services you type numbers into, and balance-only services, don’t report daily spend, so they aren’t included. Recent days can still change as vendors finish their numbers.')));
     // Colour dots match the chart.
     requestAnimationFrame(() => el.querySelectorAll('.hist-list .dot').forEach((dot, i) => { dot.style.background = colorOf(per[i].id); }));
   }

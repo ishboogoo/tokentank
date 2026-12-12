@@ -34,7 +34,7 @@ Tokentank puts every balance in one small window that stays on screen. It fills 
 - **Use it or lose it**: a warning when, at your current pace, part of a credit would expire or be lost at its monthly refill.
 - **Subscriptions** like Claude Max, ChatGPT Plus or SuperGrok counted in the total, so the top number is your whole AI bill.
 - **Budgets** for one API key, project or model, weekly or monthly, with alerts at 80% and 100%.
-- **History**: the last 30 days of spend by service, and a CSV export for taxes and invoices.
+- **History**: the last 30 days of spend by service. **Export** makes an Excel workbook for taxes and invoices: a summary (spend per service, this month so far, credits left, subscriptions and the whole bill), spend per day, spend per model, project or key, every row in detail, and your credits. A plain CSV is still there if you prefer.
 - **Spending spikes**: spend per hour against your usual pace, with a notification when it jumps (a looping agent, say).
 - **Split by** model, project/workspace or API key.
 - **Alerts** as system notifications: near a limit, low credit, credits expiring or going unused, budgets, spikes.
