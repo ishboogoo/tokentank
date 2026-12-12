@@ -69,7 +69,7 @@ Most vendors don't report how much credit you have left, so Tokentank counts it:
 2. **Spend after that day comes off it,** using the vendor's daily cost data. Spend on the day itself is assumed to be already in the number you typed.
 3. **The credit that expires first is used first.** On Claude, each credit only pays for the products it covers: plan credits from Max, Ultra and Team pay for the API, Batch, Playground and Managed Agents but not Claude Code, which comes off bought credits, as the Console does it.
 4. **Monthly credits refill on their own** on the day you set, back to the full amount.
-5. **Anything no credit covers** shows as spend beyond credits.
+5. **Anything no credit covers** is billed as usual, and the widget shows it as "not covered by the credits you've entered".
 
 Because the cost data can arrive up to a day late, the widget can trail the billing page by about a day's spend. **Match billing page** re-syncs a credit whenever you want it exact. Where a vendor does report a balance (OpenRouter, DeepSeek, Kimi, xAI's prepaid balance), Tokentank reads it directly instead.
 

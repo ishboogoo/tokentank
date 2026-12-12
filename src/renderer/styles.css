@@ -1,7 +1,18 @@
 /* Tokentank — one stylesheet; light and dark follow the system.
    Design rules: system font, 4-pt grid, one material surface, hairline separators,
    neutral greys for everything except the level (cyan) and the accent (magenta).
-   Text colours meet WCAG AA (4.5:1) on the material and on grouped lists in both themes; bars meet 3:1. */
+   Both come from the two scales below, built from the icon's own colours.
+   Text colours meet WCAG AA (4.5:1) on the material and on grouped lists in both themes; bars meet 3:1
+   (test/palette.test.js checks the accent and level). */
+
+/* palette:start (made by docs/brand/source/make_palette.js; edit there) */
+:root {
+  /* magenta: the icon's #FF2BD6 is magenta-500 */
+  --magenta-50: #fff4fb; --magenta-100: #ffe6f6; --magenta-200: #fed0ef; --magenta-300: #fdace5; --magenta-400: #fc7edb; --magenta-500: #ff2bd6; --magenta-600: #d511b2; --magenta-700: #af0491; --magenta-800: #8c0d74; --magenta-900: #72005e; --magenta-950: #460339;
+  /* cyan: the icon's #19F3FF is cyan-200 */
+  --cyan-50: #e4fdff; --cyan-100: #b4fafe; --cyan-200: #19f3ff; --cyan-300: #06dbe6; --cyan-400: #10bfc9; --cyan-500: #05a5ad; --cyan-600: #0a878e; --cyan-700: #026f75; --cyan-800: #0b595e; --cyan-900: #02484c; --cyan-950: #012d2f;
+}
+/* palette:end */
 
 :root {
   --alpha: 0.94;
@@ -15,9 +26,12 @@
   --fill-2: rgba(120, 120, 128, 0.18);
   --grouped: rgba(255, 255, 255, 0.055);
   --raised: rgba(99, 99, 102, 0.9);
-  --accent: #ff4fd8;
-  --on-accent: #1a0a17;
-  --level: #19f3ff;
+  /* Accent: fills (switches, primary buttons) use the icon's magenta; text and focus rings use a lighter step. */
+  --accent: var(--magenta-500);
+  --accent-text: var(--magenta-400);
+  --accent-soft: var(--magenta-800);
+  --on-accent: var(--magenta-950);
+  --level: var(--cyan-200);
   --warn: #ff9f0a;
   --critical: #ff6961;
   --positive: #30d158;
@@ -46,9 +60,11 @@
     --fill-2: rgba(120, 120, 128, 0.12);
     --grouped: rgba(255, 255, 255, 0.85);
     --raised: #ffffff;
-    --accent: #c0179e;
+    --accent: var(--magenta-600);
+    --accent-text: var(--magenta-700);
+    --accent-soft: var(--magenta-200);
     --on-accent: #ffffff;
-    --level: #08909f;
+    --level: var(--cyan-600);
     --warn: #a05500;
     --critical: #d70015;
     --positive: #1f7a35;
@@ -76,7 +92,8 @@ body {
   font-feature-settings: "tnum" 1;
 }
 button { font: inherit; color: inherit; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+::selection { background: var(--accent-soft); }
+:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; border-radius: 6px; }
 .num { font-variant-numeric: tabular-nums; }
 
 .card {
@@ -103,7 +120,7 @@ button { font: inherit; color: inherit; }
   transition: background-color 0.15s, color 0.15s; -webkit-app-region: no-drag;
 }
 .icon-btn:hover { background: var(--fill-2); color: var(--label); }
-.icon-btn.on { color: var(--accent); }
+.icon-btn.on { color: var(--accent-text); }
 .icon-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .spin svg { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -206,7 +223,7 @@ input[type="text"], input[type="password"], input[type="number"], input[type="da
   font: inherit; color: var(--label); background: var(--fill-2); border: 0; border-radius: var(--r-control);
   padding: 4px 8px; min-width: 0; min-height: 26px; outline: none;
 }
-input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+input:focus-visible, select:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 0; }
 input::placeholder { color: var(--tertiary); }
 input[type="number"] { width: 84px; text-align: right; }
 input[type="date"] { width: 128px; }
@@ -221,7 +238,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px;
 .switch span::after { content: ""; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-control); transition: transform 0.25s var(--spring); }
 .switch input:checked + span { background: var(--accent); }
 .switch input:checked + span::after { transform: translateX(16px); }
-.switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.switch input:focus-visible + span { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 
 .btn { font-size: 13px; line-height: 18px; border: 0; background: var(--fill-2); color: var(--label); border-radius: var(--r-control); padding: 4px 12px; min-height: 26px; cursor: pointer; flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; transition: background-color 0.15s, opacity 0.15s; }
 .btn:hover { background: var(--fill); }
@@ -231,7 +248,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px;
 .btn.danger { color: var(--critical); }
 .btn[disabled] { opacity: 0.4; cursor: default; filter: none; }
 .btn.primary[disabled] { opacity: 1; background: var(--fill); color: var(--tertiary); }
-.link { border: 0; background: none; color: var(--accent); font-size: inherit; padding: 0; cursor: pointer; text-align: left; }
+.link { border: 0; background: none; color: var(--accent-text); font-size: inherit; padding: 0; cursor: pointer; text-align: left; }
 .link:hover { text-decoration: underline; }
 .hint { font-size: 11px; line-height: 14px; color: var(--secondary); }
 .grant { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; padding: 10px 12px; }
@@ -261,7 +278,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px;
 .wiz-progress { display: flex; gap: 6px; margin: 2px 0 14px; }
 .wiz-progress .dot { flex: 1; display: grid; gap: 4px; font-size: 11px; line-height: 14px; color: var(--tertiary); }
 .wiz-progress .pip { height: 3px; border-radius: 2px; background: var(--fill); }
-.wiz-progress .dot.done .pip { background: var(--accent); opacity: 0.55; }
+.wiz-progress .dot.done .pip { background: var(--accent-soft); }
 .wiz-progress .dot.now { color: var(--label); font-weight: 600; }
 .wiz-progress .dot.now .pip { background: var(--accent); }
 .eyebrow-step { margin: 0 0 2px; font-size: 11px; line-height: 14px; color: var(--secondary); }
@@ -355,8 +372,8 @@ input[type="checkbox"]:disabled, select:disabled, input:disabled { opacity: 0.5;
 .cell input.match-in { width: 100%; max-width: none; text-align: left; }
 
 /* 0.3.7: subscriptions, budgets, history */
-:root { --s1: #ff4fd8; --s2: #19f3ff; --s3: #ffb020; --s4: #5ee08a; --s5: #a78bfa; }
-@media (prefers-color-scheme: light) { :root { --s1: #c0179e; --s2: #0a7f8f; --s3: #a35f00; --s4: #1f8048; --s5: #6d4ad6; } }
+:root { --s1: var(--magenta-400); --s2: var(--cyan-200); --s3: #ffb020; --s4: #5ee08a; --s5: #a78bfa; }
+@media (prefers-color-scheme: light) { :root { --s1: var(--magenta-600); --s2: var(--cyan-600); --s3: #a35f00; --s4: #1f8048; --s5: #6d4ad6; } }
 .row.subs { width: 100%; display: flex; align-items: center; gap: 8px; border: 0; background: none; cursor: pointer; text-align: left; color: inherit; font: inherit; }
 .row.subs:hover { background: var(--fill-2); }
 .subs-text { flex: 1; display: grid; gap: 1px; min-width: 0; }

@@ -8,7 +8,7 @@
 //    You add each credit you have: amount left, the date that amount was true
 //    ("as of"), and when it expires. The widget takes spend after the "as of"
 //    date off your credits, soonest-expiring first, day by day. Spend on days
-//    when no credit covered it shows as "paid beyond credits".
+//    when no credit covered it shows as "not covered by the credits you've entered".
 //    For xAI you can instead read the prepaid balance from its API.
 
 const { activeGrants, ymd } = require('./periods');
@@ -37,7 +37,7 @@ function daysLeft(expires, now) {
  * monthly credits before bought ones, which is the same order).
  * When a day's spend is split by product (`by`), each credit only pays for
  * the products it covers; the rest goes to the next credit, or counts as
- * paid beyond credits.
+ * not covered by any credit (g.overage).
  */
 function drainGrants(grants, result, now) {
   const pool = grants

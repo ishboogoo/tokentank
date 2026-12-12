@@ -29,7 +29,7 @@ test('Claude Code spend skips the monthly API credit and comes off bought credit
   assert.deepEqual(g.productsSince, { messages_api: 20, claude_code: 15, message_batches_api: 3, claude_console: 2 });
 });
 
-test('Claude Code spend with no bought credit left counts as paid beyond credits', () => {
+test('Claude Code spend with no bought credit left counts as not covered by the credits', () => {
   const now = new Date('2026-12-12T15:00:00Z');
   const gauge = { mode: 'credits', grants: [{ label: 'Monthly API credit', amount: 100, asOf: '2026-12-01', expires: '2026-12-19', covers: API }] };
   const g = computeGauge(gauge, { spend: 30, daily: [{ date: '2026-12-05', usd: 30, by: { messages_api: 18, claude_code: 12 } }], items: [] }, now);

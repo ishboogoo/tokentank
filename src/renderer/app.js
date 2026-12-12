@@ -324,11 +324,15 @@ function metaLine(p, u) {
         ? `refills in ${days(exp.daysLeft + 1)}`
         : h('span', { class: exp.daysLeft <= (S.alerts.expiryDays || 7) ? 'warn-text' : '' }, `expires in ${days(exp.daysLeft)}`));
     const second = [`${money(monthToDate(u.result), cur, true)} spent this month`];
-    if (g.overage > 0.005) second.push(h('span', { class: 'warn-text' }, ` · ${money(g.overage, cur, true)} beyond credits`));
-    else if (ins.wouldWaste >= Math.max(1, 0.05 * (ins.expiringAmount || 0)) && ins.daysLeft != null && ins.daysLeft <= 14)
+    // Spend no credit pays for gets a line of its own, so the longer words fit at the default width (issue #15).
+    const uncovered = g.overage > 0.005
+      ? h('div', { class: 'meta meta-2' }, h('span', { class: 'warn-text', title: 'Billed as usual, because none of the credits you’ve entered pays for it.' },
+        `${money(g.overage, cur, true)} not covered by the credits you’ve entered`))
+      : null;
+    if (!uncovered && ins.wouldWaste >= Math.max(1, 0.05 * (ins.expiringAmount || 0)) && ins.daysLeft != null && ins.daysLeft <= 14)
       second.push(h('span', { class: 'warn-text', title: `At your current pace, ${money(ins.wouldWaste, cur)} of “${ins.expiringLabel}” ${ins.expiringMonthly ? 'is lost when it refills' : 'expires unused'}.` }, ` · ${money(ins.wouldWaste, cur, true)} may go unused`));
     return h('div', {}, h('div', { class: 'meta' }, h('span', {}, left), h('span', { class: 'right' }, right)),
-      h('div', { class: 'meta meta-2' }, h('span', {}, second)));
+      h('div', { class: 'meta meta-2' }, h('span', {}, second)), uncovered);
   }
   return h('div', { class: 'meta' }, h('span', {}, left), h('span', { class: 'right' }, right));
 }
@@ -348,7 +352,7 @@ function detail(p, u) {
   } else if (r && g) {
     if (g.kind === 'credits' && !g.needsSetup) {
       if (!g.fromApi && g.total != null && g.remaining != null) fact('Used from credits', money(Math.max(0, g.total - g.remaining)));
-      if (g.overage > 0.005) fact('Paid on top of credits', money(g.overage), 'warn-text');
+      if (g.overage > 0.005) fact('Not covered by the credits you’ve entered', money(g.overage), 'warn-text');
       if (p.show.daysLeft && ins.perDayToUseUp != null) fact('Daily pace to use them up', money(ins.perDayToUseUp));
       if (p.show.daysLeft && ins.wouldWaste > 0.005) fact('Would go unused at your pace', money(ins.wouldWaste), 'warn-text');
       if (ins.runsOutInDays != null && Number.isFinite(ins.runsOutInDays)) fact('Runs out at your pace in', days(ins.runsOutInDays));
