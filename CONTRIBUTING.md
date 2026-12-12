@@ -39,16 +39,21 @@ This is the most useful contribution. A platform qualifies if a person can paste
 4. **Add a colour**: `--c-<type>` in `src/renderer/styles.css` (light and dark) and the type in `COLORED` in `app.js`.
 5. **Add tests** in `test/` that check the URL, the auth header and the parsing of the documented example response.
 6. **Update the README** platform table, with the docs link.
+7. **Optional: split by product.** If the vendor's cost data says which product each charge was for, add `by: { product: usd }` to each `daily` entry and list the products in `src/core/credits.js` (see Claude in `src/providers/anthropic.js`). Credits can then cover only some products. Only fetch the split when the gauge is in credits mode, and keep the totals working if that call fails.
+
+### A provider in 10 minutes
+
+Copy the shape of a small one first: `balances.js` (one GET, one number) or `spendapis.js` (daily cost rows). Run `npm test` and `npm run demo` as you go; the demo never calls a real API. If the vendor has no official usage or balance endpoint yet, open an issue with the **New platform** template instead, with links to what you found.
+
+## Good first issues
+
+Look for the [good first issue](https://github.com/ishboogoo/tokentank/labels/good%20first%20issue) and [help wanted](https://github.com/ishboogoo/tokentank/labels/help%20wanted) labels. Comment on an issue before you start so two people don't do the same work.
 
 ## Pull requests
 
 - One change per PR. Describe what a user would notice, before and after.
 - `npm test` must pass. Add screenshots for UI changes (`npm run demo` helps).
 - Be kind in reviews. See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
-
-## Releases (maintainers)
-
-Bump `version` in `package.json`, then push a tag like `v0.3.0`. The Build workflow builds the Windows installer, the portable .exe and the macOS .dmg and publishes them to GitHub Releases; installed copies update themselves from there.
 
 ## Making a release (maintainers)
 

@@ -1,7 +1,9 @@
 <p align="center"><img src="docs/brand/icon-128.png" width="96" alt="Tokentank icon"></p>
 
 <h1 align="center">Tokentank</h1>
-<p align="center"><b>AI spend and credits, always on top.</b><br>A small desktop widget for Claude, OpenAI, Grok, OpenRouter and 6 more.</p>
+<p align="center"><b>AI spend and credits, always on top.</b><br>A small desktop widget for Claude, OpenAI, Grok, OpenRouter and 5 more.</p>
+
+<p align="center">See this month's API spend across services in one window.<br>Watch free and prepaid credits drain, with expiry and refill dates.<br>Get a notification when spend per hour suddenly jumps.</p>
 
 <p align="center">
   <a href="https://github.com/ishboogoo/tokentank/releases/latest"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows-ff4fd8?style=for-the-badge&logo=windows&logoColor=white"></a>
@@ -17,7 +19,7 @@
 
 ## Why
 
-If you build with AI APIs, the bill lives in five different consoles, each a few hours behind, and free credits quietly expire. A looping agent can run up a bill overnight before anyone notices.
+If you build with AI APIs, the bill lives in a different console for each service, and free credits quietly expire. A looping agent can run up a bill overnight before anyone notices.
 
 Tokentank puts every balance in one small window that stays on screen. It fills up as you spend, drains as you use credits, warns you before credits expire, and tells you when spend per hour suddenly jumps. Your keys never leave your computer, and there are no accounts or servers.
 
@@ -53,7 +55,19 @@ Tokentank puts every balance in one small window that stays on screen. It fills 
 
 Not supported yet, because there is no official usage or balance API for a simple key: Gemini (AI Studio), Groq, Perplexity, Cohere, Mistral (self-serve), Muse. Azure OpenAI and AWS Bedrock need cloud sign-in (Azure AD, AWS request signing); AWS also charges per Cost Explorer request. No vendor's API returns credit expiry dates, so expiring credits are added by hand.
 
-Cost data isn't real time: vendors publish it with a delay of up to a few hours. Treat alerts as early warnings and keep a hard spend limit in each vendor's console.
+Cost data isn't real time. Anthropic, for example, says its cost data typically refreshes within 4 hours and can take up to 24. Treat alerts as early warnings and keep a hard spend limit in each vendor's console.
+
+## How credits are counted
+
+Most vendors don't report how much credit you have left, so Tokentank counts it:
+
+1. **You start from what the billing page shows.** Adding a credit asks what's left today (or, for an older credit, the amount and the day you got it).
+2. **Spend after that day comes off it,** using the vendor's daily cost data. Spend on the day itself is assumed to be already in the number you typed.
+3. **The credit that expires first is used first.** On Claude, each credit only pays for the products it covers: plan credits from Max, Ultra and Team pay for the API, Batch, Playground and Managed Agents but not Claude Code, which comes off bought credits, as the Console does it.
+4. **Monthly credits refill on their own** on the day you set, back to the full amount.
+5. **Anything no credit covers** shows as spend beyond credits.
+
+Because the cost data can arrive up to a day late, the widget can trail the billing page by about a day's spend. **Match billing page** re-syncs a credit whenever you want it exact. Where a vendor does report a balance (OpenRouter, DeepSeek, Kimi, xAI's prepaid balance), Tokentank reads it directly instead.
 
 ## Install
 
@@ -102,7 +116,7 @@ The setup screen walks you through each one. In short:
 
 ```
 npm install
-npm test         # 30 tests, no keys needed
+npm test         # 60+ tests, no keys needed
 npm run demo     # made-up numbers
 npm start
 npm run dist     # Windows installer + portable (on Windows)
@@ -124,7 +138,9 @@ Want another service? See [CONTRIBUTING.md](CONTRIBUTING.md) › Add a new platf
 
 ## Roadmap
 
-- **Signed Windows releases**, so SmartScreen stops warning (applying to SignPath's free open-source signing).
+- **Signed Windows releases**, so SmartScreen stops warning ([#2](https://github.com/ishboogoo/tokentank/issues/2), SignPath's free signing for open source).
+- **Install with winget** ([#16](https://github.com/ishboogoo/tokentank/issues/16)).
+- **Credit splits for OpenAI** like Claude's, once its cost data allows it ([#14](https://github.com/ishboogoo/tokentank/issues/14)).
 - **macOS menu-bar build**, signed and notarized.
 - **More services** as they publish usage or balance APIs: Mistral, Groq, Perplexity, Gemini, Cohere.
 - **Interface languages**, starting with Japanese.
