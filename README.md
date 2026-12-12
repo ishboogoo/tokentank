@@ -138,6 +138,10 @@ Pull requests are welcome, from typo fixes to new providers. Start with [CONTRIB
 
 If Tokentank saves you a surprise bill, a star helps other people find it.
 
+## Support
+
+Tokentank is free and maintained in spare time. If it's useful to you, you can support its development on [GitHub Sponsors](https://github.com/sponsors/ishboogoo).
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
