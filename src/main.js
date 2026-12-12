@@ -1,0 +1,458 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, nativeTheme, shell, safeStorage, Notification, screen } = require('electron');
+const path = require('path');
+const { Store, PRESETS, platform } = require('./settings');
+const { KeyStore } = require('./keystore');
+const { TYPES, GUIDES, demo } = require('./providers');
+const { rangeFor, ymd } = require('./core/periods');
+const { computeGauge } = require('./core/gauge');
+const { computeInsights, pendingAlerts } = require('./core/insights');
+
+const DEMO = process.argv.includes('--demo') || process.env.TOKENTANK_DEMO === '1';
+// Set when the user leaves the sample-data preview, so setup opens at "pick your services".
+const START_STEP = process.argv.includes('--after-preview') ? 'pick' : null;
+const APP_ID = 'io.github.ishboogoo.tokentank';
+const REPO_URL = 'https://github.com/ishboogoo/tokentank';
+const RELEASES_URL = `${REPO_URL}/releases`;
+// The portable .exe can't update itself; the installed version can.
+const IS_PORTABLE = Boolean(process.env.PORTABLE_EXECUTABLE_DIR);
+const WIDTH = 300;
+// Development only (never in a packaged build): answer key checks with sample data,
+// so the setup flow can be tried and screenshotted without real vendor keys.
+const FAKE_VENDORS = process.env.TOKENTANK_FAKE_VENDORS === '1' && !app.isPackaged;
+
+// Only these vendor pages may be opened from the widget ("Where do I get this key?").
+const SAFE_LINKS = new Set(
+  Object.values(TYPES)
+    .flatMap((t) => [t.keyUrl, t.teamUrl])
+    .concat([REPO_URL, RELEASES_URL, `${REPO_URL}/issues`])
+    .filter(Boolean)
+);
+
+let win = null;
+let tray = null;
+let store = null;
+let keys = null;
+let timer = null;
+let latest = {}; // id -> { result, error, gauge, insights, updatedAt, range }
+let refreshing = false;
+
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', () => showWindow());
+
+function iconImage() {
+  return nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'icon.png'));
+}
+
+// The tray icon has its own dark body and neon frame, so one image works on
+// light and dark taskbars. tray@2x.png and tray@1.5x.png cover high-DPI screens.
+function trayImage() {
+  return nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'tray.png'));
+}
+
+function createWindow() {
+  const s = store.get();
+  const area = screen.getPrimaryDisplay().workArea;
+  let pos = { x: area.x + area.width - WIDTH - 24, y: area.y + 24 };
+  // Reuse the last position only if it is still on a connected screen.
+  if (s.window && screen.getAllDisplays().some((d) => {
+    const a = d.workArea;
+    return s.window.x >= a.x - 50 && s.window.x < a.x + a.width - 50 && s.window.y >= a.y - 10 && s.window.y < a.y + a.height - 40;
+  })) pos = s.window;
+  win = new BrowserWindow({
+    width: WIDTH,
+    height: 120,
+    x: pos.x,
+    y: pos.y,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: s.alwaysOnTop,
+    show: false,
+    backgroundColor: '#00000000',
+    title: 'Tokentank',
+    icon: iconImage(),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  if (s.alwaysOnTop) win.setAlwaysOnTop(true, 'floating');
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  // First launch: show and focus the window so a newcomer sees it. Later launches
+  // appear quietly without stealing focus from what you're doing.
+  win.once('ready-to-show', () => (s.firstRunDone ? win.showInactive() : showWindow()));
+  win.on('moved', () => {
+    const [x, y] = win.getPosition();
+    store.patch({ window: { x, y } });
+  });
+  // Block any navigation or new windows: the UI is local files only.
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+}
+
+function showWindow() {
+  if (!win) return;
+  win.show();
+  win.focus();
+}
+
+function createTray() {
+  tray = new Tray(trayImage());
+  tray.setToolTip('Tokentank');
+  const menu = Menu.buildFromTemplate([
+    { label: 'Show Tokentank', click: showWindow },
+    { label: 'Settings…', click: () => { showWindow(); send('navigate', 'settings'); } },
+    { label: 'Refresh now', click: () => refresh(true) },
+    { label: 'Check for updates', click: () => checkForUpdates(true), enabled: canAutoUpdate() },
+    {
+      label: 'Always on top',
+      type: 'checkbox',
+      checked: store.get().alwaysOnTop,
+      click: (item) => setOnTop(item.checked),
+    },
+    { type: 'separator' },
+    { label: 'Quit Tokentank', click: () => app.quit() },
+  ]);
+  tray.setContextMenu(menu);
+  tray.on('click', () => (win.isVisible() ? win.hide() : showWindow()));
+}
+
+function setOnTop(on) {
+  store.patch({ alwaysOnTop: on });
+  win.setAlwaysOnTop(on, 'floating');
+  send('settings', publicSettings());
+}
+
+function publicSettings() {
+  const s = store.get();
+  return {
+    ...s,
+    demo: DEMO,
+    startStep: START_STEP,
+    os: process.platform,
+    about: { version: app.getVersion(), repoUrl: REPO_URL, releasesUrl: RELEASES_URL, canAutoUpdate: canAutoUpdate(), update: updateState },
+    secureStorage: keys.available(),
+    keys: Object.fromEntries(s.platforms.map((p) => [p.id, keys.has(p.id)])),
+    types: Object.fromEntries(
+      Object.entries(TYPES).map(([k, t]) => [
+        k,
+        {
+          label: t.label,
+          name: t.name,
+          kind: t.kind,
+          keyLabel: t.keyLabel,
+          keyHint: t.keyHint,
+          keyUrl: t.keyUrl,
+          teamUrl: t.teamUrl || null,
+          extraField: t.extraField || null,
+          guide: GUIDES[k] || [],
+          hasBalanceApi: !!t.hasBalanceApi,
+        },
+      ])
+    ),
+  };
+}
+
+// Turn a vendor or network error into a sentence that says what to do next.
+function humanError(e, p) {
+  const t = TYPES[p.type] || {};
+  const name = t.name || p.name;
+  const key = t.keyLabel || 'key';
+  const an = /^[aeiou]/i.test(key) ? 'an' : 'a';
+  const st = e && e.status;
+  if (st === 401) return key === 'API key'
+    ? `${name} didn’t accept this key. Check you copied all of it, then try again.`
+    : `${name} didn’t accept this key. Check you copied all of it, and that it’s ${an} ${key}, not a normal API key.`;
+  if (st === 403) return `This key can’t read billing. Create the ${key} from an owner or admin account on ${name}.`;
+  if (st === 404) return `${name} didn’t recognise this account. Check the key, and the Team or Account ID if there is one.`;
+  if (st === 429) return `${name} asked us to slow down. Tokentank will try again at the next refresh.`;
+  if (st >= 500) return `${name} is having trouble right now. Tokentank will try again at the next refresh.`;
+  if (st === 0) return /Timed out/.test(e.message) ? `${name} took too long to answer. Check your internet connection and try again.` : `Couldn’t reach ${name}. Check your internet connection and try again.`;
+  return (e && e.message) || 'Something went wrong. Try again in a minute.';
+}
+
+function send(channel, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+async function fetchOne(p) {
+  const { start, end } = rangeFor(p.gauge);
+  const rangeKey = ymd(start);
+  const type = TYPES[p.type];
+  if (!type) throw new Error('Unknown platform type');
+  const args = { key: null, options: p.options, gauge: p.gauge, start, end, type: p.type };
+  if ((DEMO || FAKE_VENDORS) && p.type !== 'manual') return { result: await demo.fetchUsage(args), rangeKey, start };
+  if (type.keyLabel) args.key = await keys.get(p.id);
+  return { result: await type.impl.fetchUsage(args), rangeKey, start };
+}
+
+async function refresh(force = false) {
+  if (refreshing) return;
+  refreshing = true;
+  send('refreshing', true);
+  const s = store.get();
+  const today = ymd(new Date());
+  await Promise.all(
+    s.platforms
+      .filter((p) => p.enabled)
+      .map(async (p) => {
+        try {
+          const { result, rangeKey, start } = await fetchOne(p);
+          const samples = store.addSample(p.id, rangeKey, result.spend);
+          const gauge = computeGauge(p.gauge, result);
+          const insights = computeInsights({ gauge: p.gauge, gaugeInfo: gauge, result, samples, alerts: s.alerts });
+          latest[p.id] = { result, gauge, insights, error: null, updatedAt: Date.now(), since: ymd(start) };
+          for (const a of pendingAlerts({ name: p.name, gaugeInfo: gauge, insights, alerts: s.alerts, sent: store.sent(p.id), today })) {
+            if (Notification.isSupported()) new Notification({ title: a.title, body: a.body, icon: iconImage() }).show();
+            store.markSent(p.id, a.key, today);
+          }
+        } catch (e) {
+          // Keep the last good numbers on screen and show the error under them.
+          latest[p.id] = { ...(latest[p.id] || {}), error: humanError(e, p), updatedAt: Date.now() };
+        }
+      })
+  );
+  refreshing = false;
+  store.writeCache(latest);
+  send('usage', latest);
+  send('refreshing', false);
+  updateTrayTooltip();
+}
+
+function updateTrayTooltip() {
+  if (!tray) return;
+  const s = store.get();
+  const total = s.platforms.filter((p) => p.enabled && latest[p.id]?.result).reduce((a, p) => a + latest[p.id].result.spend, 0);
+  const amount = new Intl.NumberFormat(undefined, { style: 'currency', currency: s.currency.code || 'USD' }).format(total * (Number(s.currency.rate) || 1));
+  tray.setToolTip(`Tokentank: ${amount} this month`);
+}
+
+// "Start with Windows": only once setup is done, and only for the installed app
+// (not while running from source with npm start).
+function applyLoginItem() {
+  if (DEMO || !app.isPackaged) return;
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return;
+  const s = store.get();
+  app.setLoginItemSettings({ openAtLogin: !!(s.launchAtLogin && s.firstRunDone) });
+}
+
+// ---------- updates (GitHub Releases via electron-updater) ----------
+let updateState = { status: 'idle', message: '' };
+function canAutoUpdate() {
+  // Only the installed build carries app-update.yml; the zip and portable builds don't.
+  const fs = require('fs');
+  const hasFeed = app.isPackaged && fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'));
+  return hasFeed && !DEMO && !IS_PORTABLE && (process.platform === 'win32' || process.platform === 'darwin');
+}
+let updater = null;
+function getUpdater() {
+  if (updater) return updater;
+  updater = require('electron-updater').autoUpdater;
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;
+  const set = (status, message = '') => {
+    updateState = { status, message };
+    send('settings', publicSettings());
+  };
+  updater.on('checking-for-update', () => set('checking', 'Checking for updates…'));
+  updater.on('update-not-available', () => set('current', 'You have the latest version.'));
+  updater.on('update-available', (i) => set('downloading', `Downloading version ${i.version}…`));
+  updater.on('update-downloaded', (i) => set('ready', `Version ${i.version} is ready. It installs when you quit Tokentank.`));
+  updater.on('error', () => set('error', 'Couldn’t check for updates right now.'));
+  return updater;
+}
+async function checkForUpdates(manual = false) {
+  if (!canAutoUpdate()) {
+    if (manual) shell.openExternal(RELEASES_URL);
+    return;
+  }
+  if (!manual && store.get().autoUpdate === false) return;
+  try {
+    await getUpdater().checkForUpdates();
+  } catch {
+    updateState = { status: 'error', message: 'Couldn’t check for updates right now.' };
+  }
+}
+
+function schedule() {
+  clearInterval(timer);
+  const mins = Math.max(5, Number(store.get().refreshMinutes) || 15);
+  timer = setInterval(() => refresh(), mins * 60 * 1000);
+}
+
+function validId(id) {
+  return typeof id === 'string' && store.get().platforms.some((p) => p.id === id);
+}
+
+function registerIpc() {
+  ipcMain.handle('settings:get', () => publicSettings());
+  ipcMain.handle('settings:save', (_e, next) => {
+    const cur = store.get();
+    // The UI may only change these fields.
+    const allowed = ['refreshMinutes', 'alwaysOnTop', 'launchAtLogin', 'autoUpdate', 'firstRunDone', 'detail', 'currency', 'opacity', 'collapsed', 'alerts', 'platforms'];
+    const patch = {};
+    for (const k of allowed) if (k in next) patch[k] = next[k];
+    store.set({ ...cur, ...patch });
+    const s = store.get();
+    win.setAlwaysOnTop(!!s.alwaysOnTop, 'floating');
+    applyLoginItem();
+    schedule();
+    return publicSettings();
+  });
+  ipcMain.handle('platform:add', (_e, { type, name }) => {
+    const t = TYPES[type];
+    if (!t) throw new Error('Unknown type');
+    const s = store.get();
+    const id = `${type}-${Date.now().toString(36)}`;
+    const p = platform(id, type, String(name || t.name || t.label).slice(0, 40), {}, t.kind);
+    p.enabled = type === 'manual'; // others switch on once their key passes the test
+    p.show = { ...(PRESETS[s.detail] || PRESETS.standard) };
+    store.set({ ...s, platforms: [...s.platforms, p] });
+    return { ...publicSettings(), addedId: id };
+  });
+  ipcMain.handle('platform:remove', (_e, id) => {
+    if (!validId(id)) return publicSettings();
+    keys.remove(id);
+    delete latest[id];
+    const s = store.get();
+    store.set({ ...s, platforms: s.platforms.filter((p) => p.id !== id) });
+    return publicSettings();
+  });
+  ipcMain.handle('key:set', async (_e, { id, key }) => {
+    if (!validId(id)) throw new Error('Unknown platform');
+    await keys.set(id, key);
+    return publicSettings();
+  });
+  // Setup screen: try a pasted key before saving it. Returns { ok, spend } or { ok: false, error }.
+  ipcMain.handle('key:test', async (_e, { id, key, extra }) => {
+    if (!validId(id)) return { ok: false, error: 'Unknown platform' };
+    const clean = String(key || '').trim();
+    if (!clean) return { ok: false, error: 'Paste a key first.' };
+    if (!keys.available()) return { ok: false, error: 'Secure storage is not available on this computer, so the key cannot be saved.' };
+    const s = store.get();
+    const p = s.platforms.find((x) => x.id === id);
+    const type = TYPES[p.type];
+    if (!type || !type.keyLabel) return { ok: false, error: 'This platform has no key.' };
+    try {
+      const options = { ...p.options };
+      for (const [k, v] of Object.entries(extra || {})) if (['teamId', 'accountId'].includes(k) && v != null) options[k] = String(v).trim();
+      const end = new Date();
+      const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 1));
+      const args = { key: clean, options, gauge: { mode: 'spend' }, start, end, type: p.type };
+      if (FAKE_VENDORS && /wrong/.test(clean)) throw Object.assign(new Error('rejected'), { status: 401 });
+      const result = FAKE_VENDORS ? await demo.fetchUsage(args) : await type.impl.fetchUsage(args);
+      await keys.set(id, clean);
+      store.set({
+        ...s,
+        platforms: s.platforms.map((x) => (x.id === id ? { ...x, enabled: true, options } : x)),
+      });
+      refresh();
+      return { ok: true, spend: result.spend };
+    } catch (e) {
+      return { ok: false, error: humanError(e, p), status: e.status ?? null };
+    }
+  });
+  ipcMain.handle('key:remove', (_e, id) => {
+    if (validId(id)) keys.remove(id);
+    delete latest[id];
+    return publicSettings();
+  });
+  ipcMain.handle('usage:get', () => latest);
+  ipcMain.handle('usage:refresh', () => refresh(true).then(() => latest));
+  ipcMain.on('window:height', (_e, h) => {
+    const [x, y] = win.getPosition();
+    // Never taller than the space left below the widget on its screen.
+    const area = screen.getDisplayNearestPoint({ x, y }).workArea;
+    const room = Math.max(200, area.y + area.height - y - 8);
+    const height = Math.max(48, Math.min(900, room, Math.round(Number(h) || 0)));
+    win.setBounds({ x, y, width: WIDTH, height });
+  });
+  ipcMain.on('window:hide', () => {
+    win.hide();
+    // The first time, say where the widget went: the tray icon is easy to miss.
+    if (store.get().hideTipShown || DEMO) return;
+    store.patch({ hideTipShown: true });
+    const title = 'Tokentank is still running';
+    const content = process.platform === 'darwin'
+      ? 'Click the Tokentank icon in the menu bar to open it again.'
+      : 'Click the Tokentank icon near the clock to open it again. It may be under the ^ arrow.';
+    if (process.platform === 'win32' && tray) tray.displayBalloon({ title, content, icon: iconImage() });
+    else if (Notification.isSupported()) new Notification({ title, body: content, icon: iconImage() }).show();
+  });
+  // Sample-data preview: restart in demo mode (read-only), or back to your own setup.
+  ipcMain.on('preview:set', (_e, on) => {
+    const args = process.argv.slice(1).filter((a) => a !== '--demo' && a !== '--after-preview');
+    app.relaunch({ args: on ? [...args, '--demo'] : [...args, '--after-preview'] });
+    app.exit(0);
+  });
+  ipcMain.handle('update:check', async () => {
+    await checkForUpdates(true);
+    return publicSettings();
+  });
+  ipcMain.on('update:install', () => {
+    if (updater && updateState.status === 'ready') updater.quitAndInstall();
+  });
+  ipcMain.on('window:ontop', (_e, on) => setOnTop(!!on));
+  ipcMain.on('open:link', (_e, url) => {
+    if (SAFE_LINKS.has(url)) shell.openExternal(url);
+  });
+}
+
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID); // needed for notifications on Windows
+
+app.whenReady().then(async () => {
+  if (process.platform === 'darwin' && app.dock) app.dock.hide();
+  const dir = app.getPath('userData');
+  store = new Store(dir, { readOnly: DEMO });
+  keys = new KeyStore(dir, safeStorage);
+  await keys.init();
+  if (DEMO) {
+    // Demo mode shows made-up numbers for a few platforms. Read-only: your real settings stay untouched.
+    const now = new Date();
+    const first = ymd(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)));
+    const monthEnd = ymd(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)));
+    const mk = (type, patch = {}) => {
+      const p = platform(type, type, TYPES[type].name, {}, TYPES[type].kind);
+      p.enabled = true;
+      return { ...p, ...patch, gauge: { ...p.gauge, ...(patch.gauge || {}) } };
+    };
+    const s = store.get();
+    s.platforms = [
+      mk('anthropic', { gauge: { mode: 'spend', limit: 100 } }),
+      mk('openai', {
+        expanded: true,
+        gauge: {
+          mode: 'credits',
+          source: 'manual',
+          grants: [
+            { label: 'Monthly free credit', amount: 25, asOf: first, expires: monthEnd },
+            { label: 'Prepaid top-up', amount: 40, asOf: first, expires: null },
+          ],
+        },
+      }),
+      mk('xai', { gauge: { mode: 'credits', source: 'api', apiStartAmount: 25 } }),
+      mk('openrouter'),
+      mk('elevenlabs'),
+    ];
+    s.firstRunDone = true;
+    store.data = s;
+  }
+  if (!DEMO) latest = store.readCache();
+  registerIpc();
+  applyLoginItem();
+  createWindow();
+  createTray();
+  schedule();
+  win.webContents.once('did-finish-load', () => refresh());
+  // Check for a new release shortly after start, then every 6 hours.
+  setTimeout(() => checkForUpdates(false), 30 * 1000);
+  setInterval(() => checkForUpdates(false), 6 * 60 * 60 * 1000);
+});
+
+app.on('window-all-closed', (e) => e.preventDefault());

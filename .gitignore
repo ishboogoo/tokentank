@@ -1,0 +1,21 @@
+# dependencies and builds
+node_modules/
+dist/
+out/
+
+# never commit keys or local settings
+.env
+.env.*
+keys.json
+settings.json
+history.json
+cache.json
+*.key
+*.pem
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

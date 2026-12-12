@@ -1,0 +1,139 @@
+<p align="center"><img src="docs/brand/icon-128.png" width="96" alt="Tokentank icon"></p>
+
+<h1 align="center">Tokentank</h1>
+<p align="center"><b>AI spend and credits, always on top.</b><br>A small desktop widget for Claude, OpenAI, Grok, OpenRouter and 6 more.</p>
+
+<p align="center">
+  <a href="https://github.com/ishboogoo/tokentank/releases/latest"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows-ff4fd8?style=for-the-badge&logo=windows&logoColor=white"></a>
+</p>
+<p align="center">
+  <a href="https://github.com/ishboogoo/tokentank/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ishboogoo/tokentank?label=release&color=19f3ff"></a>
+  <a href="https://github.com/ishboogoo/tokentank/actions/workflows/test.yml"><img alt="Tests" src="https://github.com/ishboogoo/tokentank/actions/workflows/test.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-lightgrey"></a>
+  <a href="https://github.com/ishboogoo/tokentank/discussions"><img alt="Discussions" src="https://img.shields.io/github/discussions/ishboogoo/tokentank?color=lightgrey"></a>
+</p>
+
+![Tokentank, dark](docs/screenshots/widget-dark.png) ![Tokentank, light](docs/screenshots/widget-light-expanded.png)
+
+## Why
+
+If you build with AI APIs, the bill lives in five different consoles, each a few hours behind, and free credits quietly expire. A looping agent can run up a bill overnight before anyone notices.
+
+Tokentank puts every balance in one small window that stays on screen. It fills up as you spend, drains as you use credits, warns you before credits expire, and tells you when spend per hour suddenly jumps. Your keys never leave your computer, and there are no accounts or servers.
+
+![Collapsed to one line](docs/screenshots/collapsed.png) ![First-run setup](docs/screenshots/setup.png)
+
+## Features
+
+- **Spend that fills up** toward a monthly limit you choose, with a month-end forecast.
+- **Credits that drain down**, from the vendor's balance where it has one, or from credits you add with their expiry dates.
+- **Expiring credits**: days left, the daily pace to use them up, and how much would go unused.
+- **Spending spikes**: spend per hour against your usual pace, with a notification when it jumps (a looping agent, say).
+- **Split by** model, project/workspace or API key.
+- **Alerts** as system notifications: near a limit, low credit, credits expiring, spikes.
+- **Small and out of the way**: always on top or not, collapse to one line, hide to the tray. Follows light and dark mode.
+- **Guided setup**: tick your services, then connect them one at a time: a few short steps, a button to the key page, paste, Connect. Pasting the wrong kind of key is caught straight away. Not ready for keys? Try it with sample data first.
+- **Accessible**: keyboard focus, screen-reader labels, WCAG AA text contrast, reduced motion respected.
+
+## Supported services
+
+| Service | Key you need | What Tokentank shows |
+|---|---|---|
+| Claude (Anthropic API) | Admin API key | Spend by model, workspace or key |
+| OpenAI API | Admin key | Spend by model, project or key |
+| Grok (xAI API) | Management key | Spend by model or key, prepaid balance |
+| OpenRouter | Management key | Balance (credits bought minus used) |
+| DeepSeek | API key | Balance, in your account's currency |
+| Kimi (Moonshot AI) | API key | Balance |
+| ElevenLabs | API key | Plan credits left and reset date |
+| Together AI | Organization API key | Spend by product |
+| Fireworks AI | API key + account ID | Spend by model |
+| Anything else | none | Numbers you type in |
+
+Not supported yet, because there is no official usage or balance API for a simple key: Gemini (AI Studio), Groq, Perplexity, Cohere, Mistral (self-serve), Muse. Azure OpenAI and AWS Bedrock need cloud sign-in (Azure AD, AWS request signing); AWS also charges per Cost Explorer request. No vendor's API returns credit expiry dates, so expiring credits are added by hand.
+
+Cost data isn't real time: vendors publish it with a delay of up to a few hours. Treat alerts as early warnings and keep a hard spend limit in each vendor's console.
+
+## Install
+
+**Windows:** download `Tokentank-Setup-x.y.z.exe` from [Releases](https://github.com/ishboogoo/tokentank/releases) and run it. It adds a Start menu entry, starts with Windows if you leave that on, appears in Settings › Apps for uninstalling, and updates itself from GitHub Releases. Prefer no install? Use `Tokentank-x.y.z-portable.exe` (no auto-update).
+
+Until releases are code-signed, Windows SmartScreen may say "Windows protected your PC" the first time. Click **More info › Run anyway**.
+
+**macOS:** a `.dmg` is built too, but it isn't signed or notarized yet, so macOS will block it by default and it can't update itself.
+
+## Privacy
+
+- Your keys are encrypted on your computer (Windows DPAPI / macOS Keychain) and sent only to each vendor's own API.
+- No accounts, no analytics, no servers of ours. Settings and a short history of numbers stay on your computer.
+- The only other network call is the update check, to GitHub Releases.
+
+Endpoints Tokentank calls, all read-only:
+
+| Service | Calls |
+|---|---|
+| Claude | `GET api.anthropic.com/v1/organizations/analytics/cost` (fallback `/cost_report`), `/v1/organizations/workspaces` for names |
+| OpenAI | `GET api.openai.com/v1/organization/costs`, `/v1/organization/projects` for names |
+| Grok | `GET management-api.x.ai/auth/management-keys/validation`, `POST /v1/billing/teams/{team}/usage`, `GET …/prepaid/balance` |
+| OpenRouter | `GET openrouter.ai/api/v1/credits` |
+| DeepSeek | `GET api.deepseek.com/user/balance` |
+| Kimi | `GET api.moonshot.ai/v1/users/me/balance` |
+| ElevenLabs | `GET api.elevenlabs.io/v1/user/subscription` |
+| Together AI | `GET api.together.ai/v1/org/billing/usage` |
+| Fireworks | `GET api.fireworks.ai/v1/accounts/{account}/billing/summary` |
+
+These admin and management keys can usually do more than read. Name them clearly, choose read-only where the console offers it, and revoke them if you stop using Tokentank. See [SECURITY.md](SECURITY.md).
+
+## Getting keys
+
+The setup screen walks you through each one. In short:
+
+- **Claude:** [Admin keys](https://platform.claude.com/keys/admin-keys) › Create admin key. Needs the admin role in a Console organization.
+- **OpenAI:** [Admin keys](https://platform.openai.com/settings/organization/admin-keys) › Create new admin key. Organization owners only.
+- **Grok:** [console.x.ai](https://console.x.ai) › Settings › Management Keys › Create management key. Tokentank reads your Team ID from the key.
+- **OpenRouter:** [Management keys](https://openrouter.ai/settings/management-keys) › Create New Key (Read only, if offered).
+- **DeepSeek, Kimi, ElevenLabs, Together AI, Fireworks:** the API keys section of each console. Together needs an organization key, not a project key; Fireworks also needs your account ID.
+
+## Development
+
+```
+npm install
+npm test         # 30 tests, no keys needed
+npm run demo     # made-up numbers
+npm start
+npm run dist     # Windows installer + portable (on Windows)
+```
+
+```
+src/main.js            window, tray, refresh loop, notifications, updates
+src/preload.js         the only bridge between UI and app
+src/keystore.js        encrypted key storage
+src/settings.js        settings, history, cache (JSON)
+src/core/              gauges, credits, forecast, spike logic (pure, tested)
+src/providers/         one module per service
+src/renderer/          the UI (plain HTML/CSS/JS)
+docs/brand/            icon set and the script that draws it
+.github/               build, test, issue and PR templates
+```
+
+Want another service? See [CONTRIBUTING.md](CONTRIBUTING.md) › Add a new platform.
+
+## Roadmap
+
+- **Signed Windows releases**, so SmartScreen stops warning (applying to SignPath's free open-source signing).
+- **macOS menu-bar build**, signed and notarized.
+- **More services** as they publish usage or balance APIs: Mistral, Groq, Perplexity, Gemini, Cohere.
+- **Interface languages**, starting with Japanese.
+- **Budgets across services**: one monthly cap for everything.
+
+Ideas and votes are welcome in [Discussions](https://github.com/ishboogoo/tokentank/discussions). Issues marked [good first issue](https://github.com/ishboogoo/tokentank/labels/good%20first%20issue) are a friendly place to start.
+
+## Contributing
+
+Pull requests are welcome, from typo fixes to new providers. Start with [CONTRIBUTING.md](CONTRIBUTING.md): `npm install`, `npm test` and `npm run demo` need no keys. Please follow the [code of conduct](CODE_OF_CONDUCT.md), and report security problems privately as [SECURITY.md](SECURITY.md) describes.
+
+If Tokentank saves you a surprise bill, a star helps other people find it.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

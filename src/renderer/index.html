@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; font-src 'self'"
+    />
+    <title>Tokentank</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app" class="card">
+      <header class="bar">
+        <div class="title"></div>
+        <div class="actions" id="actions"></div>
+      </header>
+      <main id="list"></main>
+      <section id="settings" hidden></section>
+      <section id="setup" hidden></section>
+      <footer id="foot" class="foot"></footer>
+    </div>
+    <script src="app.js"></script>
+  </body>
+</html>

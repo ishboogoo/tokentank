@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><defs><clipPath id="hx"><polygon points="8.00,3.10 12.50,5.70 12.50,10.90 8.00,13.50 3.50,10.90 3.50,5.70"/></clipPath></defs>
+<polygon points="8.00,1.10 14.24,4.70 14.24,11.90 8.00,15.50 1.76,11.90 1.76,4.70" fill="#0B0B10" stroke="#FF2BD6" stroke-width="1.1"/>
+<g clip-path="url(#hx)"><rect x="0" y="8.6" width="16" height="8" fill="#19F3FF"/></g></svg>

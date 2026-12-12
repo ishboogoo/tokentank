@@ -1,0 +1,37 @@
+name: Bug report
+description: Something doesn't work or shows the wrong number
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Never paste an API key, even a revoked one.** For security problems, use Security › Report a vulnerability instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw. Screenshots help (hide amounts if you prefer).
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Which service?
+      multiple: true
+      options: [Claude, OpenAI, Grok, OpenRouter, DeepSeek, Kimi, ElevenLabs, Together AI, Fireworks, Other, Not about a service]
+  - type: input
+    id: version
+    attributes:
+      label: Tokentank version
+      description: Settings › About
+      placeholder: "0.2.0"
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows 11, Windows 10, macOS, Linux]
+  - type: textarea
+    id: error
+    attributes:
+      label: Error message shown
+      description: Copy the red text under the platform, if any.

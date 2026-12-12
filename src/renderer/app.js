@@ -1,0 +1,1018 @@
+'use strict';
+/* global widget */
+// The widget's UI. It never sees an API key: keys go straight to the main
+// process to be encrypted, and only "saved / not saved" comes back.
+
+const $ = (sel) => document.querySelector(sel);
+const CURRENCIES = ['USD', 'JPY', 'EUR', 'GBP', 'AUD', 'CAD', 'KRW', 'CNY', 'SGD'];
+const PRESETS = {
+  minimal: { gauge: true, forecast: false, burn: false, breakdown: false, chart: false, daysLeft: false },
+  standard: { gauge: true, forecast: true, burn: false, breakdown: true, chart: true, daysLeft: true },
+  detailed: { gauge: true, forecast: true, burn: true, breakdown: true, chart: true, daysLeft: true },
+};
+const OSNAME = /Windows/.test(navigator.userAgent) ? 'Windows' : /Mac/.test(navigator.userAgent) ? 'your Mac' : 'your computer';
+
+let S = null; // settings (public copy, no keys)
+let U = {}; // latest usage per platform id
+let view = 'list'; // list | settings | setup
+let tab = 'widget';
+const openCards = new Set();
+let refreshing = false;
+const setupState = {}; // id -> { busy, ok, msg }
+const setupDraft = {}; // id -> pasted key, kept only until it is saved, so an error doesn't wipe it
+let detailId = null; // platform shown in Settings › Platforms detail
+
+// ---------- tiny DOM helpers ----------
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v;
+    else if (k === 'checked') el.checked = !!v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
+  return el;
+}
+
+const ICONS = {
+  refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
+  pin: 'M9 4h6l-1 6 4 3H6l4-3-1-6zM12 13v7',
+  gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
+  up: 'M6 15l6-6 6 6',
+  down: 'M6 9l6 6 6-6',
+  close: 'M6 6l12 12M18 6L6 18',
+  back: 'M15 18l-6-6 6-6',
+  chev: 'M9 6l6 6-6 6',
+  alert: 'M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
+  spike: 'M3 17l6-6 4 4 8-8M15 7h6v6',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+};
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p.setAttribute('d', ICONS[name]);
+  svg.append(p);
+  return svg;
+}
+function iconBtn(name, title, onclick, extraClass = '', attrs = {}) {
+  return h('button', { class: `icon-btn ${extraClass}`, title, 'aria-label': title, onclick, ...attrs }, icon(name));
+}
+
+// ---------- money and time ----------
+// Amounts are USD unless a platform reports another currency (e.g. DeepSeek in CNY),
+// which is then shown as-is, without the exchange rate.
+// short: for headline numbers in a narrow space. Big amounts become $123.5K / ¥12.3M,
+// and the full amount goes in the element's tooltip (see fullMoney).
+function money(usd, currency, short = false) {
+  if (usd == null || !Number.isFinite(usd)) return '—';
+  const native = currency && currency !== 'USD';
+  const code = native ? currency : S?.currency?.code || 'USD';
+  const v = native ? usd : usd * (Number(S?.currency?.rate) || 1);
+  const zeroDec = code === 'JPY' || code === 'KRW';
+  const limit = zeroDec ? 10000000 : 100000;
+  if (short && Math.abs(v) >= limit) {
+    try {
+      return new Intl.NumberFormat(undefined, { style: 'currency', currency: code, notation: 'compact', maximumFractionDigits: 1 }).format(v);
+    } catch { /* fall through to the full amount */ }
+  }
+  const digits = zeroDec ? 0 : Math.abs(v) >= 1000 ? 0 : 2;
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency: code, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(v);
+  } catch {
+    return `${v.toFixed(digits)} ${code}`;
+  }
+}
+function ago(t) {
+  if (!t) return '';
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  const hrs = Math.round(m / 60);
+  return hrs < 48 ? `${hrs} h ago` : `${Math.round(hrs / 24)} days ago`;
+}
+function days(n) {
+  if (n == null) return '';
+  if (n < 1) return 'today';
+  const d = Math.ceil(n);
+  return `${d} day${d === 1 ? '' : 's'}`;
+}
+function monthToDate(result) {
+  if (!result) return 0;
+  const now = new Date();
+  const first = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString().slice(0, 10);
+  if (!result.daily || !result.daily.length) return result.spend || 0;
+  return result.daily.filter((d) => d.date >= first).reduce((a, d) => a + d.usd, 0);
+}
+function compact(n) {
+  return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n);
+}
+const usdOnly = (r) => !r?.currency || r.currency === 'USD';
+const KINDS = () => S.types || {};
+function isStale(u) {
+  return u?.updatedAt && Date.now() - u.updatedAt > 2 * (S.refreshMinutes || 15) * 60000;
+}
+
+// ---------- persistence ----------
+let saveTimer = null;
+function save(now = false) {
+  clearTimeout(saveTimer);
+  applyLook();
+  const run = async () => {
+    S = await widget.saveSettings(S);
+    renderHeader();
+  };
+  if (now) return run();
+  saveTimer = setTimeout(run, 350);
+  return null;
+}
+function plat(id) {
+  return S.platforms.find((p) => p.id === id);
+}
+function applyLook() {
+  // Only the card's background becomes see-through; text stays fully solid.
+  const a = Math.min(1, Math.max(0.75, Number(S.opacity) || 0.94));
+  document.documentElement.style.setProperty('--alpha', String(a));
+}
+
+// ---------- header ----------
+function renderHeader() {
+  const enabled = S.platforms.filter((p) => p.enabled);
+  const anyData = enabled.some((p) => U[p.id]?.result);
+  const title = $('.title');
+  const actions = $('#actions');
+  if (view === 'settings') {
+    title.replaceChildren(h('div', { class: 'page' }, iconBtn('back', 'Back (Esc)', () => (detailId ? openDetail(null) : setView('list'))), h('span', { class: 'page-title' }, detailId ? plat(detailId)?.name || 'Settings' : 'Settings')));
+  } else if (view === 'setup') {
+    const back = wizBack();
+    // The step's own title is the loudest thing on a setup screen, so the bar holds only Back.
+    title.replaceChildren(h('div', { class: 'page' }, back ? iconBtn('back', 'Back', back) : null));
+  } else {
+    const total = enabled.filter((p) => usdOnly(U[p.id]?.result)).reduce((a, p) => a + monthToDate(U[p.id]?.result), 0);
+    title.replaceChildren(
+      h('span', { class: 'eyebrow' }, 'This month'),
+      h('span', { class: 'total', 'aria-live': 'polite', title: anyData ? `${money(total)} spent this month across all services` : 'Spent this month across all services' }, anyData ? money(total, null, true) : '—')
+    );
+  }
+  const btns = [
+    view === 'list' && !S.collapsed ? iconBtn('refresh', 'Refresh now', doRefresh, refreshing ? 'spin' : '') : null,
+    view === 'list' && !S.collapsed ? iconBtn('pin', S.alwaysOnTop ? 'Keep on top: on' : 'Keep on top: off', () => {
+      S.alwaysOnTop = !S.alwaysOnTop;
+      widget.setOnTop(S.alwaysOnTop);
+      renderHeader();
+    }, S.alwaysOnTop ? 'on' : '', { 'aria-pressed': String(!!S.alwaysOnTop) }) : null,
+    view === 'list' && !S.collapsed ? iconBtn('gear', 'Settings', () => { detailId = null; setView('settings'); }) : null,
+    view === 'list'
+      ? iconBtn(S.collapsed ? 'down' : 'up', S.collapsed ? 'Show details' : 'Collapse to one line', () => {
+          S.collapsed = !S.collapsed;
+          save();
+          render();
+        }, '', { 'aria-expanded': String(!S.collapsed) })
+      : null,
+    iconBtn('close', S.os === 'darwin' ? 'Hide (open it again from the menu bar)' : 'Hide (open it again from the tray, near the clock)', () => widget.hide()),
+  ];
+  actions.replaceChildren(...btns.filter(Boolean));
+  actions.classList.toggle('keep', view !== 'list' || refreshing);
+  document.getElementById('app').classList.toggle('collapsed', !!S.collapsed && view === 'list');
+}
+
+async function doRefresh() {
+  refreshing = true;
+  renderHeader();
+  U = await widget.refresh();
+  refreshing = false;
+  render();
+}
+
+function setView(v) {
+  view = v;
+  if (v !== 'list') S.collapsed = false;
+  render();
+}
+
+// ---------- platform rows ----------
+function chart(p, daily) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const last = (daily || []).slice(-14);
+  const max = Math.max(...last.map((d) => d.usd), 0.0001);
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'chart');
+  svg.setAttribute('viewBox', '0 0 140 32');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', `Daily spend for the last ${last.length} days, peak ${money(max)}`);
+  const w = 140 / 14;
+  const today = new Date().toISOString().slice(0, 10);
+  last.forEach((d, i) => {
+    const r = document.createElementNS(ns, 'rect');
+    const hgt = Math.max(1, (d.usd / max) * 30);
+    r.setAttribute('x', String((i + 14 - last.length) * w + 1));
+    r.setAttribute('y', String(31 - hgt));
+    r.setAttribute('width', String(w - 2));
+    r.setAttribute('height', String(hgt));
+    r.setAttribute('rx', '1.5');
+    if (d.date === today) r.setAttribute('class', 'today');
+    const t = document.createElementNS(ns, 'title');
+    t.textContent = `${d.date}: ${money(d.usd)}`;
+    r.append(t);
+    svg.append(r);
+  });
+  const base = document.createElementNS(ns, 'line');
+  base.setAttribute('stroke', 'var(--separator)');
+  base.setAttribute('x1', '0');
+  base.setAttribute('x2', '140');
+  base.setAttribute('y1', '31.5');
+  base.setAttribute('y2', '31.5');
+  svg.append(base);
+  return h('div', { class: 'chart-wrap' }, svg, h('div', { class: 'caption' }, h('span', {}, `${last.length} days`), h('span', { class: 'num' }, `peak ${money(max)}`)));
+}
+
+function gaugeBar(p, g, ins) {
+  if (!p.show.gauge || !g || g.fraction == null) return null;
+  const fill = h('div', { class: 'fill' });
+  fill.style.width = `${Math.round(g.fraction * 100)}%`;
+  const parts = [];
+  if (g.kind === 'spend' && g.limit && p.show.forecast && ins.forecast != null && ins.forecast > g.spend) {
+    const ghost = h('div', { class: 'ghost' });
+    ghost.style.width = `${Math.min(100, Math.round((ins.forecast / g.limit) * 100))}%`;
+    parts.push(ghost);
+  }
+  parts.push(fill);
+  const label =
+    g.kind === 'spend'
+      ? `${Math.round(g.fraction * 100)}% of your monthly limit used`
+      : `${Math.round(g.fraction * 100)}% left`;
+  return h('div', { class: 'gauge', role: 'progressbar', 'aria-label': label, 'aria-valuenow': String(Math.round(g.fraction * 100)), 'aria-valuemin': '0', 'aria-valuemax': '100' }, parts);
+}
+
+function metaLine(p, u) {
+  const g = u?.gauge;
+  const ins = u?.insights || {};
+  const left = [];
+  const right = [];
+  if (!g) return null;
+  const cur = u.result?.currency;
+  if (g.kind === 'quota') {
+    left.push(`${compact(g.used)} of ${compact(g.total)} ${g.unit} used`);
+    if (g.resetDays != null) right.push(`resets in ${days(g.resetDays)}`);
+    return h('div', { class: 'meta' }, h('span', {}, left), h('span', { class: 'right' }, right));
+  }
+  if (g.kind === 'credits' && g.fromApi && KINDS()[p.type]?.kind === 'balance') {
+    left.push(`balance from ${KINDS()[p.type]?.name || 'the vendor'}`);
+    if (g.total && g.remaining != null && g.total > g.remaining) right.push(`of ${money(g.total, cur)}`);
+    return h('div', { class: 'meta' }, h('span', {}, left), h('span', { class: 'right' }, right));
+  }
+  if (g.kind === 'spend') {
+    left.push(g.limit ? `of ${money(g.limit)} limit` : 'this month');
+    if (p.show.forecast && ins.forecast != null)
+      right.push(h('span', { class: ins.forecastOverLimit ? 'warn-text' : '' }, `on pace for ${money(ins.forecast)}`));
+  } else if (g.needsSetup) {
+    left.push(h('button', { class: 'link', onclick: () => { tab = 'platforms'; detailId = p.id; setView('settings'); } }, 'Add your credits'));
+  } else {
+    const expiring = p.show.daysLeft && ins.daysLeft != null;
+    left.push(`${money(monthToDate(u.result), u.result?.currency, true)} spent${expiring ? '' : ' this month'}`);
+    if (expiring)
+      right.push(h('span', { class: ins.daysLeft <= (S.alerts.expiryDays || 7) ? 'warn-text' : '' }, `${money(ins.expiringAmount)} expires in ${days(ins.daysLeft)}`));
+  }
+  return h('div', { class: 'meta' }, h('span', {}, left), h('span', { class: 'right' }, right));
+}
+
+function detail(p, u) {
+  const out = [];
+  const g = u?.gauge;
+  const ins = u?.insights || {};
+  const r = u?.result;
+  const facts = [];
+  const fact = (k, v, cls) => facts.push(h('span', { class: 'k' }, k), h('span', { class: `v ${cls || ''}` }, v));
+  if (r && g && g.kind === 'quota') {
+    fact('Used this period', `${compact(g.used)} ${g.unit}`);
+    fact('Plan allowance', `${compact(g.total)} ${g.unit}`);
+    if (g.resetDays != null) fact('Resets in', days(g.resetDays));
+    if (r.spend > 0) fact('Charged beyond the plan', money(r.spend), 'warn-text');
+  } else if (r && g) {
+    if (g.kind === 'credits' && !g.needsSetup) {
+      if (!g.fromApi) fact('Used from credits', money(r.spend));
+      if (g.overage > 0.005) fact('Paid on top of credits', money(g.overage), 'warn-text');
+      if (p.show.daysLeft && ins.perDayToUseUp != null) fact('Daily pace to use them up', money(ins.perDayToUseUp));
+      if (p.show.daysLeft && ins.wouldWaste > 0.005) fact('Would go unused at your pace', money(ins.wouldWaste), 'warn-text');
+      if (ins.runsOutInDays != null && Number.isFinite(ins.runsOutInDays)) fact('Runs out at your pace in', days(ins.runsOutInDays));
+      if (g.fromApi) fact('Balance', 'from the vendor');
+    } else if (g.kind === 'spend' && p.show.forecast && ins.forecast != null) {
+      fact('Month-end forecast', money(ins.forecast), ins.forecastOverLimit ? 'warn-text' : '');
+      if (g.limit) fact('Monthly limit', money(g.limit));
+    }
+    if (p.show.burn) {
+      fact('Per hour, last 3 h', ins.burnPerHour != null ? money(ins.burnPerHour) : 'after a few refreshes', ins.spike ? 'high-text' : '');
+      if (ins.baselinePerHour != null) fact('Usual per hour', money(ins.baselinePerHour));
+    }
+  }
+  if (facts.length) out.push(h('div', { class: 'facts' }, facts));
+  if (p.show.breakdown && r && r.items.length) {
+    const top = r.items.slice(0, 5);
+    const max = top[0].usd || 1;
+    out.push(
+      h('div', { class: 'items', role: 'list', 'aria-label': 'Top items' },
+        top.map((it) => {
+          const bar = h('span');
+          bar.style.width = `${Math.max(2, (it.usd / max) * 100)}%`;
+          return h('div', { class: 'item', role: 'listitem', title: it.label }, h('span', { class: 'il' }, it.label), h('span', { class: 'iv' }, money(it.usd)), h('div', { class: 'track' }, bar));
+        }))
+    );
+  }
+  if (p.show.chart && r && r.daily.length) out.push(chart(p, r.daily));
+  if (r?.note) out.push(h('div', { class: 'note' }, r.note));
+  return out.length ? h('div', { class: 'detail', id: `detail-${p.id}` }, out) : null;
+}
+
+function row(p) {
+  const u = U[p.id];
+  const g = u?.gauge;
+  const ins = u?.insights || {};
+  let lvl = g?.level || 'ok';
+  if (g?.kind === 'spend' && ins.forecastOverLimit && lvl === 'ok') lvl = 'warn';
+  const stale = isStale(u);
+  const credits = g?.kind === 'credits' && !g.needsSetup;
+  const amount = g?.kind === 'quota'
+    ? [compact(g.remaining), h('span', { class: 'unit' }, `${g.unit} left`)]
+    : credits
+    ? [money(g.remaining, u.result?.currency, true), h('span', { class: 'unit' }, 'left')]
+    : u?.result
+    ? money(monthToDate(u.result), u.result?.currency, true)
+    : '';
+  const fullAmount = g?.kind === 'quota' ? `${Math.round(g.remaining).toLocaleString()} ${g.unit} left`
+    : credits ? `${money(g.remaining, u.result?.currency)} left` : u?.result ? money(monthToDate(u.result), u.result?.currency) : null;
+  const loading = !u?.result && !u?.error;
+  const head = h(
+    'button',
+    {
+      class: 'row-head',
+      'aria-expanded': String(!!p.expanded),
+      'aria-controls': `detail-${p.id}`,
+      onclick: () => {
+        p.expanded = !p.expanded;
+        save();
+        renderList();
+      },
+    },
+    h('span', { class: 'name', title: p.name }, p.name),
+    ins.spike ? h('span', { class: 'flag', title: 'Spending spike', 'aria-label': 'Spending spike' }, icon('spike')) : null,
+    loading ? h('span', { class: 'skeleton short', style: null }) : h('span', { class: `amt ${stale || u?.error ? 'dim' : ''}`, title: fullAmount }, amount),
+    h('span', { class: 'chev' }, icon('chev'))
+  );
+  const el = h('div', { class: `row level-${lvl} ${p.expanded ? 'open' : ''}`, 'data-id': p.id }, head);
+  if (loading) el.append(h('div', { class: 'skeleton' }));
+  else {
+    const bar = gaugeBar(p, g, ins);
+    if (bar) el.append(bar);
+    const meta = metaLine(p, u);
+    if (meta) el.append(meta);
+  }
+  if (u?.error) {
+    el.append(
+      h('div', { class: 'alert', role: 'alert' }, icon('alert'), h('span', { class: 'msg' }, u.error),
+        h('button', { class: 'link', onclick: doRefresh }, 'Retry'))
+    );
+  } else if (stale) {
+    el.append(h('div', { class: 'stale' }, `Not updated since ${ago(u.updatedAt)}`));
+  }
+  if (p.expanded) {
+    const d = detail(p, u);
+    if (d) el.append(d);
+  }
+  return el;
+}
+
+function renderList() {
+  const list = $('#list');
+  const enabled = S.platforms.filter((p) => p.enabled);
+  // Services that were added but skipped during setup stay visible here, with a way to finish.
+  const waiting = S.platforms.filter(needsKey);
+  const connectWaiting = () => startWizard('connect', { queue: waiting.map((p) => p.id), from: { view: 'list' } });
+  if (!enabled.length) {
+    list.replaceChildren(
+      h('div', { class: 'empty' },
+        h('span', {}, waiting.length ? `${waiting.map((p) => p.name).join(' and ')} ${waiting.length > 1 ? 'need' : 'needs'} a key before numbers can show here.` : 'No AI services connected yet.'),
+        h('button', { class: 'btn primary', onclick: waiting.length ? connectWaiting : () => startWizard('pick') }, waiting.length ? `Connect ${waiting[0].name}` : 'Connect a service'))
+    );
+  } else {
+    list.replaceChildren(...enabled.map(row));
+    if (waiting.length) list.append(h('div', { class: 'row pending' },
+      h('span', {}, waiting.length > 1 ? `${waiting.length} services aren’t connected yet` : `${waiting[0].name} isn’t connected yet`),
+      h('button', { class: 'link', onclick: connectWaiting }, 'Connect')));
+  }
+  const newest = Math.max(0, ...enabled.map((p) => U[p.id]?.updatedAt || 0));
+  $('#foot').replaceChildren(
+    h('span', {}, refreshing ? 'Updating…' : newest ? `Updated ${ago(newest)}` : ''),
+    S.demo
+      ? h('button', { class: 'link', title: 'Leave the sample data and connect your own services', onclick: () => widget.setPreview(false) }, 'Sample data · Set up mine')
+      : h('span', {}, `Every ${S.refreshMinutes} min`)
+  );
+  fit();
+}
+
+// ---------- settings building blocks (inset grouped lists) ----------
+let uid = 0;
+function sw(checked, onchange, label) {
+  return h('label', { class: 'switch' },
+    h('input', { type: 'checkbox', role: 'switch', 'aria-label': label || null, checked, onchange: (e) => onchange(e.target.checked) }),
+    h('span', { 'aria-hidden': 'true' }));
+}
+function seg(options, value, onpick, label, inline = true) {
+  return h('div', { class: `segmented ${inline ? 'seg-inline' : ''}`, role: 'group', 'aria-label': label || null },
+    options.map(([v, text]) => h('button', { 'aria-pressed': String(v === value), onclick: () => onpick(v) }, text)));
+}
+function num(value, onchange, attrs = {}) {
+  return h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', value: value ?? '', ...attrs, onchange: (e) => onchange(e.target.value === '' ? null : Number(e.target.value)) });
+}
+// One row: label on the left, control on the right.
+function cell(label, control) {
+  const id = `f${++uid}`;
+  const target = control && (control.matches?.('input,select') ? control : control.querySelector?.('input,select'));
+  let lbl;
+  if (target) {
+    target.id = target.id || id;
+    if (!target.getAttribute('aria-label')) target.setAttribute('aria-label', label);
+    lbl = h('label', { for: target.id, class: 'lbl' }, label);
+  } else lbl = h('span', { class: 'lbl' }, label);
+  return h('div', { class: 'cell' }, lbl, control);
+}
+// A titled group of rows with an optional footnote.
+function section(title, rows, footer) {
+  return h('div', { class: 'section' },
+    title ? h('h3', {}, title) : null,
+    h('div', { class: 'list' }, rows.filter(Boolean)),
+    footer ? h('p', { class: 'footer' }, footer) : null);
+}
+function statusText(p) {
+  const t = S.types[p.type] || {};
+  if (t.keyLabel && !S.keys[p.id] && !S.demo) return 'Not connected';
+  if (!p.enabled) return 'Off';
+  return 'On';
+}
+
+// ---------- settings tabs ----------
+function widgetTab() {
+  return [
+    section('Detail', [h('div', { class: 'cell' },
+      seg([['minimal', 'Minimal'], ['standard', 'Standard'], ['detailed', 'Detailed']], S.detail, (v) => {
+        S.detail = v;
+        S.platforms.forEach((p) => (p.show = { ...PRESETS[v] }));
+        save();
+        renderSettings();
+      }, 'How much to show'))], 'Applies to every service. Fine-tune each one under Services.'),
+    section('Window', [
+      cell('Keep on top of other windows', sw(S.alwaysOnTop, (v) => { S.alwaysOnTop = v; widget.setOnTop(v); save(); })),
+      cell(`Open when ${OSNAME} starts`, sw(S.launchAtLogin, (v) => { S.launchAtLogin = v; save(); })),
+      cell('Background opacity', h('input', { type: 'range', min: '0.75', max: '1', step: '0.01', value: S.opacity, 'aria-label': 'Background see-through', oninput: (e) => { S.opacity = Number(e.target.value); save(); } })),
+    ]),
+    section('Data', [
+      cell('Refresh every', h('select', { onchange: (e) => { S.refreshMinutes = Number(e.target.value); save(); } },
+        [5, 15, 30, 60].map((m) => h('option', { value: m, selected: S.refreshMinutes === m ? 'selected' : null }, `${m} minutes`)))),
+      cell('Currency', h('select', { onchange: (e) => { S.currency.code = e.target.value; if (e.target.value === 'USD') S.currency.rate = 1; save(); renderSettings(); } },
+        CURRENCIES.map((c) => h('option', { value: c, selected: S.currency.code === c ? 'selected' : null }, c)))),
+      S.currency.code !== 'USD' ? cell('1 USD =', num(S.currency.rate, (v) => { S.currency.rate = v || 1; save(); })) : null,
+    ], S.currency.code !== 'USD' ? `Vendors bill in US dollars. Type today’s rate to show ${S.currency.code}; it isn’t fetched automatically.` : null),
+    section(null, [h('button', { class: 'cell tap', onclick: () => startWizard('pick') }, h('span', { class: 'name' }, 'Run setup again'), h('span', { class: 'chev' }, icon('chev')))]),
+  ];
+}
+
+function servicesTab() {
+  if (detailId && plat(detailId)) return platformDetail(plat(detailId));
+  detailId = null;
+  const rows = S.platforms.map((p) =>
+    h('button', { class: 'cell tap', onclick: () => openDetail(p.id) },
+      h('span', { class: 'name', title: p.name }, p.name), h('span', { class: 'status' }, statusText(p)), h('span', { class: 'chev' }, icon('chev'))));
+  return [
+    rows.length
+      ? section('Your services', rows)
+      : section('Your services', [h('div', { class: 'cell' }, h('span', { class: 'hint' }, 'None yet.'))]),
+    section(null, [h('button', { class: 'cell tap', onclick: () => startWizard('pick', { from: { view: 'settings' } }) }, h('span', { class: 'name' }, 'Add a service…'), h('span', { class: 'chev' }, icon('chev')))],
+      'Gemini, Groq, Perplexity, Mistral, Cohere and Muse don’t offer a usage API for a simple key yet. Add them as “Other” and type the numbers in.'),
+  ];
+}
+
+function openDetail(id) {
+  detailId = id;
+  renderSettings();
+  $('#settings').scrollTop = 0;
+}
+
+function connectionRows(p, t) {
+  if (!t.keyLabel) {
+    return [cell('Spent so far (USD)', num(p.options.manualSpent, (v) => { p.options.manualSpent = v; save(); }))];
+  }
+  const has = S.keys[p.id];
+  return [
+    h('div', { class: 'cell' }, h('span', { class: 'lbl' }, t.keyLabel),
+      has ? h('span', { class: 'status ok' }, 'Connected') : h('button', { class: 'link', onclick: () => startWizard('connect', { queue: [p.id], from: { view: 'settings', detailId: p.id } }) }, 'Connect…')),
+    t.teamUrl ? cell('Team ID', h('input', { type: 'text', value: p.options.teamId || '', placeholder: 'Automatic', onchange: (e) => { p.options.teamId = e.target.value.trim(); save(); } })) : null,
+    t.extraField ? cell(t.extraField.label, h('input', { type: 'text', value: p.options[t.extraField.key] || '', placeholder: t.extraField.placeholder || '', onchange: (e) => { p.options[t.extraField.key] = e.target.value.trim(); save(); } })) : null,
+    has ? h('button', { class: 'cell tap', onclick: async () => { S = await widget.removeKey(p.id); renderSettings(); } }, h('span', { class: 'name high-text' }, 'Remove key')) : null,
+  ];
+}
+
+function gaugeSections(p, t) {
+  const g = p.gauge;
+  if (t.kind === 'balance') {
+    return [section('Gauge', [cell('Full tank (account currency)', num(g.apiStartAmount, (v) => { g.apiStartAmount = v; save(); }, { placeholder: 'Auto' }))],
+      `The balance comes from ${t.name}. The bar drains as you use it.`)];
+  }
+  if (t.kind === 'quota') return [section('Gauge', [h('div', { class: 'cell' }, h('span', { class: 'hint' }, `Your plan allowance and reset date come from ${t.name}.`))])];
+  // Same words as the setup wizard's question.
+  const rows = [h('div', { class: 'cell stack' }, h('span', { class: 'lbl' }, `How do you pay ${t.name}?`),
+    seg([['spend', 'Monthly bill'], ['credits', 'Prepaid credits']], g.mode, (v) => { g.mode = v; save(); renderSettings(); }, 'How you pay', false))];
+  const out = [];
+  if (g.mode === 'spend') {
+    rows.push(cell('Monthly limit (USD)', num(g.limit, (v) => { g.limit = v; save(); }, { placeholder: 'None' })));
+    out.push(section('Gauge', rows, 'The bar fills toward your limit and warns at 75% and 90%.'));
+  } else {
+    if (t.hasBalanceApi) rows.push(cell(`Balance from ${t.name}`, sw(g.source === 'api', (v) => { g.source = v ? 'api' : 'manual'; save(); renderSettings(); })));
+    out.push(section('Gauge', rows));
+    if (!(g.source === 'api' && t.hasBalanceApi)) {
+      g.grants = g.grants || [];
+      const grants = g.grants.map((gr, i) => {
+        const set = (k) => (e) => { gr[k] = e.target.value || null; save(); };
+        const name = gr.label || `Credit ${i + 1}`;
+        return h('div', { class: 'grant', role: 'group', 'aria-label': name },
+          h('div', { class: 'gl' },
+            h('input', { type: 'text', value: gr.label || '', placeholder: 'Name, e.g. Free monthly credit', 'aria-label': 'Credit name', onchange: set('label') }),
+            iconBtn('close', `Remove ${name}`, () => { g.grants.splice(i, 1); save(); renderSettings(); })),
+          h('span', { class: 'lbl' }, 'Amount left (USD)'), num(gr.amount, (v) => { gr.amount = v; save(); }, { 'aria-label': 'Amount left in US dollars' }),
+          h('span', { class: 'lbl' }, 'As of'), h('input', { type: 'date', value: gr.asOf || '', 'aria-label': 'As of date', onchange: set('asOf') }),
+          h('span', { class: 'lbl' }, 'Expires'), h('input', { type: 'date', value: gr.expires || '', 'aria-label': 'Expiry date', onchange: set('expires') }));
+      });
+      grants.push(h('button', { class: 'cell tap', onclick: () => { g.grants.push({ label: '', amount: null, asOf: new Date().toISOString().slice(0, 10), expires: null }); save(); renderSettings(); } },
+        h('span', { class: 'name', style: null }, h('span', { class: 'link' }, 'Add credit'))));
+      out.push(section('Credits', grants, 'Enter what’s left on a date, from the vendor’s billing page. Later spend comes off the credit that expires first.'));
+    }
+  }
+  return out;
+}
+
+function showSection(p) {
+  const opt = (k, label) => h('label', {}, h('input', { type: 'checkbox', checked: p.show[k], onchange: (e) => { p.show[k] = e.target.checked; save(); } }), label);
+  const rows = [h('div', { class: 'checks' }, opt('gauge', 'Bar'), opt('forecast', 'Forecast'), opt('daysLeft', 'Days left'), opt('burn', 'Hourly pace'), opt('breakdown', 'Top items'), opt('chart', '14-day chart'))];
+  if (p.type !== 'manual') {
+    rows.push(cell('Split by', h('select', { onchange: (e) => { p.options.breakdown = e.target.value; save(); } },
+      [['model', 'Model'], ['project', p.type === 'anthropic' ? 'Workspace' : 'Project'], ['key', 'API key']]
+        .filter(([v]) => !(p.type === 'xai' && v === 'project'))
+        .map(([v, l]) => h('option', { value: v, selected: (p.options.breakdown || 'model') === v ? 'selected' : null }, l)))));
+  }
+  return section('Show', rows);
+}
+
+function platformDetail(p) {
+  const t = S.types[p.type] || {};
+  return [
+    section(null, [
+      cell('Show in widget', sw(p.enabled, (v) => { p.enabled = v; save(); })),
+      cell('Name', h('input', { type: 'text', value: p.name, onchange: (e) => { p.name = e.target.value.slice(0, 40) || p.name; save(); renderHeader(); } })),
+    ], t.label),
+    section('Connection', connectionRows(p, t)),
+    ...gaugeSections(p, t),
+    showSection(p),
+    section(null, [h('button', { class: 'cell tap', onclick: async () => { S = await widget.removePlatform(p.id); detailId = null; renderSettings(); } }, h('span', { class: 'name high-text' }, 'Remove service'))]),
+  ];
+}
+
+function alertsTab() {
+  const a = S.alerts;
+  return [
+    section('Limits and credits', [cell('Near a limit or low on credit', sw(a.limits, (v) => { a.limits = v; save(); }))], 'At 75% and 90% of a limit, and when 25% and 10% of credit is left.'),
+    section('Expiring credits', [
+      cell('Before credits expire', sw(a.expiry, (v) => { a.expiry = v; save(); })),
+      cell('Days before', num(a.expiryDays, (v) => { a.expiryDays = v || 7; save(); })),
+    ]),
+    section('Spending spikes', [
+      cell('When spend per hour jumps', sw(a.spikes, (v) => { a.spikes = v; save(); })),
+      cell('Times your usual rate', num(a.spikeFactor, (v) => { a.spikeFactor = v || 3; save(); })),
+      cell('At least (USD per hour)', num(a.spikeMinPerHour, (v) => { a.spikeMinPerHour = v || 1; save(); })),
+    ], `Shown as ${OSNAME === 'Windows' ? 'Windows' : 'system'} notifications, once a day at most. Vendors report costs a few hours late, so keep a spend limit in each vendor’s console too.`),
+  ];
+}
+
+function aboutTab() {
+  const a = S.about || {};
+  const up = a.update || {};
+  const updateRows = a.canAutoUpdate
+    ? [
+        cell('Update automatically', sw(S.autoUpdate !== false, (v) => { S.autoUpdate = v; save(); })),
+        h('div', { class: 'cell' },
+          h('span', { class: up.status === 'error' ? 'hint high-text' : 'hint' }, up.message || ''),
+          up.status === 'ready'
+            ? h('button', { class: 'btn primary', onclick: () => widget.installUpdate() }, 'Restart to Update')
+            : h('button', { class: 'btn', onclick: async () => { S = await widget.checkForUpdates(); renderSettings(); } }, 'Check for Updates')),
+      ]
+    : [h('button', { class: 'cell tap', onclick: () => widget.openLink(a.releasesUrl) }, h('span', { class: 'name' }, 'Get the latest version'), h('span', { class: 'chev' }, icon('chev')))];
+  return [
+    section(null, [h('div', { class: 'about-head' }, h('img', { src: '../../assets/icon.png', alt: '' }),
+      h('div', {}, h('div', { class: 'about-name' }, 'Tokentank'), h('div', { class: 'hint' }, `Version ${a.version || '?'}${S.demo ? ' · Demo' : ''}`)))],
+      'AI spend and credits, always on top. Free and open source under the MIT licence.'),
+    section('Updates', updateRows),
+    section('Privacy', [h('div', { class: 'cell' }, h('span', { class: 'hint' }, 'Keys are encrypted on this computer and only sent to each vendor’s own API. No accounts, no tracking, no servers of ours.'))]),
+    section(null, [
+      h('button', { class: 'cell tap', onclick: () => widget.openLink(a.repoUrl) }, h('span', { class: 'name' }, 'Source code on GitHub'), h('span', { class: 'chev' }, icon('chev'))),
+      h('button', { class: 'cell tap', onclick: () => widget.openLink(`${a.repoUrl}/issues`) }, h('span', { class: 'name' }, 'Report a problem'), h('span', { class: 'chev' }, icon('chev'))),
+    ]),
+  ];
+}
+
+function renderSettings() {
+  const el = $('#settings');
+  const TABS = [['widget', 'General'], ['platforms', 'Services'], ['alerts', 'Alerts'], ['about', 'About']];
+  const tabs = detailId
+    ? null
+    : h('div', {
+        class: 'segmented', role: 'tablist', 'aria-label': 'Settings sections',
+        onkeydown: (e) => {
+          if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+          const i = TABS.findIndex(([k]) => k === tab);
+          tab = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][0];
+          renderSettings();
+          el.querySelector('[aria-selected="true"]').focus();
+        },
+      }, TABS.map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(tab === k), tabindex: tab === k ? '0' : '-1', onclick: () => { tab = k; detailId = null; renderSettings(); } }, l)));
+  const body = tab === 'widget' ? widgetTab() : tab === 'platforms' ? servicesTab() : tab === 'alerts' ? alertsTab() : aboutTab();
+  const scroll = el.scrollTop;
+  el.replaceChildren(...[tabs, h('div', { role: 'tabpanel' }, body)].filter(Boolean));
+  el.scrollTop = scroll;
+  renderHeader();
+  fit();
+}
+
+// ---------- setup wizard ----------
+// Welcome -> Choose services -> Connect each one -> Done. One main action per screen.
+const PICK_ORDER = ['anthropic', 'openai', 'xai', 'openrouter', 'deepseek', 'kimi', 'elevenlabs', 'together', 'fireworks', 'manual'];
+const PICK_SUB = {
+  anthropic: 'Anthropic API, not a Claude Pro or Max plan',
+  openai: 'OpenAI API, not ChatGPT Plus',
+  xai: 'xAI API',
+  openrouter: 'Your OpenRouter credit balance',
+  deepseek: 'DeepSeek API balance',
+  kimi: 'Moonshot AI API, international site',
+  elevenlabs: 'Your voice credits',
+  together: 'Together AI API',
+  fireworks: 'Fireworks AI API',
+  manual: 'Anything else. You type the amounts in.',
+};
+// Catch the most common mistake (pasting a normal API key) before asking the vendor.
+const KEY_CHECKS = {
+  anthropic: (k) => (k.startsWith('sk-ant-admin') ? null : k.startsWith('sk-ant-')
+    ? 'This looks like a normal Claude API key. You need an Admin key, which starts with sk-ant-admin.'
+    : 'Claude Admin keys start with sk-ant-admin. Check you copied the right key.'),
+  openai: (k) => (k.startsWith('sk-admin-') ? null : k.startsWith('sk-')
+    ? 'This looks like a normal OpenAI API key. You need an Admin key, which starts with sk-admin-.'
+    : 'OpenAI Admin keys start with sk-admin-. Check you copied the right key.'),
+  deepseek: (k) => (k.startsWith('sk-') ? null : 'DeepSeek keys start with sk-. Check you copied the right key.'),
+};
+function keyWarning(type, key) {
+  const k = key.trim();
+  if (!k) return null;
+  if (/\s/.test(k)) return 'The key has a space in it. Copy it again on its own.';
+  return KEY_CHECKS[type] ? KEY_CHECKS[type](k) : null;
+}
+function cleanKey(v) {
+  return String(v || '').trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '');
+}
+
+let wiz = null; // { step, picks:Set, queue:[id], i, from }
+
+function startWizard(step = 'pick', opts = {}) {
+  const have = new Set(S.platforms.map((p) => p.type));
+  wiz = { step, picks: new Set(), queue: opts.queue || [], i: 0, from: opts.from || null, have };
+  view = 'setup';
+  S.collapsed = false;
+  render();
+}
+function leaveWizard() {
+  const from = wiz?.from;
+  wiz = null;
+  if (from?.view === 'settings') {
+    tab = 'platforms';
+    detailId = from.detailId || null;
+    setView('settings');
+  } else setView('list');
+}
+function needsKey(p) {
+  if (S.demo) return false;
+  return !!(S.types[p.type] || {}).keyLabel && !S.keys[p.id];
+}
+function go(step, i = 0) {
+  wiz.step = step;
+  wiz.i = i;
+  $('#setup').scrollTop = 0;
+  renderSetup();
+  // Move focus to the new screen's title, so keyboard and screen-reader users start at the top.
+  const t = $('#setup .setup-title');
+  if (t && !$('#setup input.key')) { t.setAttribute('tabindex', '-1'); t.focus({ preventScroll: true }); }
+}
+
+function progress(n) {
+  const labels = ['Choose', 'Connect', 'Finish'];
+  return h('div', { class: 'wiz-progress', 'aria-label': `Step ${n} of 3: ${labels[n - 1]}` },
+    labels.map((l, k) => h('span', { class: `dot ${k + 1 < n ? 'done' : k + 1 === n ? 'now' : ''}` },
+      h('span', { class: 'pip', 'aria-hidden': 'true' }), l)));
+}
+function wizHead(title, sub) {
+  return h('div', { class: 'setup-intro' }, h('h2', { class: 'setup-title' }, title), sub ? h('p', { class: 'setup-sub' }, sub) : null);
+}
+
+function welcomeStep() {
+  const point = (text) => h('li', {}, icon('check'), h('span', {}, text));
+  return [
+    h('div', { class: 'welcome' },
+      h('img', { class: 'welcome-icon', src: '../../assets/icon.png', alt: '' }),
+      h('h2', { class: 'setup-title' }, 'Welcome to Tokentank'),
+      h('p', { class: 'setup-sub' }, 'See what you’ve spent on AI services this month, and how much credit is left, in a small window that stays on screen.')),
+    h('ul', { class: 'points' },
+      point('Works with Claude, OpenAI, Grok and 7 more'),
+      point('Takes about 2 minutes per service'),
+      point('Your keys stay encrypted on this computer, and Tokentank only reads usage with them')),
+    h('div', { class: 'setup-actions' },
+      h('button', { class: 'btn primary large', onclick: () => go('pick') }, 'Get started'),
+      S.demo ? null : h('button', { class: 'btn large', onclick: () => widget.setPreview(true) }, 'Try it with sample data first'),
+      S.demo ? null : h('p', { class: 'hint' }, 'Sample data shows how it looks. Nothing is saved.')),
+  ];
+}
+
+function pickStep() {
+  const types = PICK_ORDER.filter((k) => S.types[k]);
+  const rows = types.map((k) => {
+    const added = wiz.have.has(k) && k !== 'manual';
+    const on = added || wiz.picks.has(k);
+    return h('button', {
+      class: `pick ${on ? 'on' : ''}`, role: 'checkbox', 'aria-checked': String(on), 'aria-disabled': added ? 'true' : null,
+      onclick: () => {
+        if (added) return;
+        if (wiz.picks.has(k)) wiz.picks.delete(k); else wiz.picks.add(k);
+        renderSetup();
+      },
+    },
+    h('span', { class: 'pick-text' },
+      h('span', { class: 'name' }, k === 'manual' ? 'Other' : S.types[k].name),
+      h('span', { class: 'sub' }, added ? 'Already added' : PICK_SUB[k] || '')),
+    h('span', { class: 'tick', 'aria-hidden': 'true' }, on ? icon('check') : null));
+  });
+  const n = wiz.picks.size;
+  const pending = S.platforms.filter(needsKey).length;
+  const canGo = n > 0 || pending > 0;
+  return [
+    progress(1),
+    wizHead('Which services do you pay for?', 'Tick each one you use. You can add more later.'),
+    section(null, rows, 'Tokentank tracks API use billed by each developer platform. It doesn’t track app subscriptions like ChatGPT Plus or Claude Pro.'),
+    h('div', { class: 'setup-actions sticky' },
+      h('button', { class: 'btn primary large', disabled: canGo ? null : true, onclick: pickNext },
+        n ? `Continue with ${n} service${n > 1 ? 's' : ''}` : pending ? 'Continue' : 'Tick a service to add'),
+      S.firstRunDone || S.platforms.length ? null : h('button', { class: 'link center', onclick: () => go('done') }, 'Skip setup for now')),
+  ];
+}
+
+async function pickNext() {
+  for (const k of PICK_ORDER) {
+    if (!wiz.picks.has(k)) continue;
+    S = await widget.addPlatform(k);
+    wiz.have.add(k);
+  }
+  wiz.picks.clear();
+  wiz.queue = PICK_ORDER.flatMap((k) => S.platforms.filter((p) => p.type === k && needsKey(p)).map((p) => p.id));
+  if (wiz.queue.length) go('connect', 0);
+  else go('done');
+}
+
+function connectStep() {
+  const p = plat(wiz.queue[wiz.i]);
+  if (!p) return go('done');
+  const t = S.types[p.type] || {};
+  const st = setupState[p.id] || {};
+  const last = wiz.i === wiz.queue.length - 1;
+  const next = () => (last ? (wiz.from ? leaveWizard() : go('done')) : go('connect', wiz.i + 1));
+  const count = wiz.queue.length > 1 ? `${t.name} · ${wiz.i + 1} of ${wiz.queue.length}` : null;
+
+  if (S.keys[p.id] && !st.replace) {
+    // Success: say so, show the first number, and ask the one question that shapes the gauge.
+    return [
+      wiz.from ? null : progress(2),
+      h('div', { class: 'success', role: 'status' },
+        h('span', { class: 'badge' }, icon('check')),
+        h('h2', { class: 'setup-title' }, `${t.name} is connected`),
+        h('p', { class: 'setup-sub' }, connectedLine(p, U[p.id]))),
+      t.kind === 'spend' ? section(`How do you pay ${t.name}?`, [
+        payOption(p, 'spend', 'Monthly bill', 'You’re billed after you use it.'),
+        payOption(p, 'credits', 'Prepaid credits', 'You buy credits first, then use them up.'),
+      ], p.gauge.mode === 'credits' ? 'You’ll add your credit amounts in Settings. The widget shows you where.' : 'You can set a monthly limit later in Settings.') : null,
+      h('div', { class: 'setup-actions' },
+        h('button', { class: 'btn primary large', onclick: next }, last ? (wiz.from ? 'Done' : 'Next') : `Next: ${plat(wiz.queue[wiz.i + 1])?.name || 'next service'}`)),
+    ];
+  }
+
+  const keyIn = h('input', {
+    type: 'password', class: 'w-full key', id: `key-${p.id}`, placeholder: 'Paste the key here',
+    autocomplete: 'off', spellcheck: 'false', 'aria-describedby': `keywarn-${p.id}`,
+  });
+  keyIn.value = setupDraft[p.id] || '';
+  const warn = h('p', { class: 'inline-warn', id: `keywarn-${p.id}`, 'aria-live': 'polite' });
+  const reveal = h('button', { class: 'link', type: 'button', onclick: () => {
+    keyIn.type = keyIn.type === 'password' ? 'text' : 'password';
+    reveal.textContent = keyIn.type === 'password' ? 'Show' : 'Hide';
+  } }, 'Show');
+  const extras = {};
+  const extraFields = [];
+  if (t.extraField) {
+    const i = h('input', { type: 'text', class: 'w-full', id: `x-${p.id}`, placeholder: t.extraField.placeholder || '', value: p.options[t.extraField.key] || '' });
+    extras[t.extraField.key] = i;
+    extraFields.push(h('label', { class: 'field-label', for: i.id }, t.extraField.label), i);
+  }
+  if (t.teamUrl && (st.needTeam || p.options.teamId)) {
+    const i = h('input', { type: 'text', class: 'w-full', id: `team-${p.id}`, placeholder: 'Team ID', value: p.options.teamId || '' });
+    extras.teamId = i;
+    extraFields.push(h('label', { class: 'field-label', for: i.id }, 'Team ID'), i,
+      h('button', { class: 'link', onclick: () => widget.openLink(t.teamUrl) }, 'Find it in your Team settings ↗'));
+  }
+  const connectBtn = h('button', { class: 'btn primary large', disabled: st.busy || !keyIn.value.trim() ? true : null }, st.busy ? `Checking with ${t.name}…` : 'Connect');
+  const check = () => {
+    const w = keyWarning(p.type, keyIn.value);
+    warn.textContent = w || '';
+    warn.hidden = !w;
+    fit(); // the window grows or shrinks with the warning
+  };
+  keyIn.addEventListener('input', () => {
+    setupDraft[p.id] = keyIn.value;
+    connectBtn.disabled = !keyIn.value.trim();
+    check();
+  });
+  keyIn.addEventListener('paste', () => setTimeout(() => { keyIn.value = cleanKey(keyIn.value); setupDraft[p.id] = keyIn.value; check(); }, 0));
+  keyIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && keyIn.value.trim()) connectBtn.click(); });
+  connectBtn.addEventListener('click', async () => {
+    setupState[p.id] = { busy: true };
+    renderSetup();
+    const extra = Object.fromEntries(Object.entries(extras).map(([k, el]) => [k, el.value]));
+    const r = await widget.testKey(p.id, cleanKey(setupDraft[p.id]), extra);
+    if (r.ok) {
+      delete setupDraft[p.id];
+      setupState[p.id] = { ok: true, spend: r.spend };
+      S = await widget.getSettings();
+    } else setupState[p.id] = { ok: false, msg: r.error, needTeam: /Team ID|recognise this account/i.test(r.error || '') && !!t.teamUrl };
+    renderSetup();
+  });
+  check();
+  if (!warn.textContent) warn.hidden = true;
+
+  return [
+    wiz.from ? null : progress(2),
+    count ? h('p', { class: 'eyebrow-step' }, count) : null,
+    wizHead(`Connect ${t.name}`, `Tokentank reads your usage with ${/^[aeiou]/i.test(t.keyLabel) ? 'an' : 'a'} ${t.keyLabel}. It’s a different key from the one your apps use.`),
+    h('div', { class: 'card-step' },
+      h('ol', { class: 'steps' }, (t.guide || []).map((g) => h('li', {}, g))),
+      h('button', { class: 'btn w-full', onclick: () => widget.openLink(t.keyUrl) }, `Open ${t.name}’s key page ↗`)),
+    h('div', { class: 'field' },
+      h('div', { class: 'field-row' }, h('label', { class: 'field-label', for: keyIn.id }, t.keyLabel), reveal),
+      keyIn, warn, ...extraFields,
+      st.ok === false && st.msg ? h('div', { class: 'form-error', role: 'alert' }, icon('alert'), h('span', {}, st.msg)) : null),
+    h('div', { class: 'setup-actions' },
+      connectBtn,
+      h('button', { class: 'link center', onclick: () => { delete setupState[p.id]; next(); } }, st.replace ? 'Keep the current key' : 'Skip this one for now')),
+    h('p', { class: 'hint' }, 'The key is encrypted and stored only on this computer.'),
+  ];
+}
+
+function payOption(p, mode, title, sub) {
+  const on = p.gauge.mode === mode;
+  return h('button', {
+    class: `pick ${on ? 'on' : ''}`, role: 'radio', 'aria-checked': String(on),
+    onclick: () => { p.gauge.mode = mode; save(); renderSetup(); },
+  }, h('span', { class: 'pick-text' }, h('span', { class: 'name' }, title), h('span', { class: 'sub' }, sub)),
+  h('span', { class: 'tick', 'aria-hidden': 'true' }, on ? icon('check') : null));
+}
+
+function placeDiagram() {
+  const mac = S.os === 'darwin';
+  return h('div', { class: `diagram ${mac ? 'mac' : 'win'}`, role: 'img', 'aria-label': mac
+    ? 'The widget sits at the top right of your screen. Its icon is in the menu bar.'
+    : 'The widget sits at the top right of your screen. Its icon is in the taskbar, near the clock.' },
+    h('span', { class: 'd-widget' }, h('span', {}), h('span', {}), h('span', {})),
+    h('span', { class: 'd-label d-label-w' }, 'Your widget'),
+    h('span', { class: 'd-bar' }, h('span', { class: 'd-tray' }, h('img', { src: '../../assets/tray@2x.png', alt: '' })), h('span', { class: 'd-clock' }, mac ? '' : '12:00')),
+    h('span', { class: 'd-label d-label-t' }, mac ? 'Menu bar icon' : 'Tray icon, near the clock'));
+}
+
+function doneStep() {
+  const connected = S.platforms.filter((p) => S.keys[p.id] || !(S.types[p.type] || {}).keyLabel);
+  const skipped = S.platforms.filter(needsKey);
+  const tip = (b, text) => h('li', {}, h('b', {}, b), ' ', text);
+  const finish = async () => {
+    S.firstRunDone = true;
+    await save(true);
+    wiz = null;
+    setView('list');
+    doRefresh();
+  };
+  return [
+    progress(3),
+    wizHead(connected.length ? 'You’re all set' : 'Almost there', connected.length
+      ? `${connected.map((p) => p.name).join(', ')} ${connected.length > 1 ? 'are' : 'is'} connected.${skipped.length ? ` You can connect ${skipped.map((p) => p.name).join(' and ')} from the widget later.` : ''} Here’s where to find Tokentank.`
+      : 'Nothing is connected yet. Connect a service any time from Settings. Here’s where to find Tokentank.'),
+    placeDiagram(),
+    h('ul', { class: 'tips' },
+      tip('Click a service', 'to see the details.'),
+      tip('Buttons at the top', 'refresh, keep on top, open settings, collapse and hide.'),
+      tip(S.os === 'darwin' ? 'Hid it?' : 'Closed it?', S.os === 'darwin' ? 'Click the icon in the menu bar.' : 'Click the icon near the clock. It may be under the ^ arrow.'),
+      tip('Right-click the icon', 'to quit.')),
+    section(null, [
+      cell(`Open when ${OSNAME} starts`, sw(S.launchAtLogin, (v) => { S.launchAtLogin = v; save(); })),
+      cell('Keep on top of other windows', sw(S.alwaysOnTop, (v) => { S.alwaysOnTop = v; widget.setOnTop(v); save(); })),
+    ]),
+    h('div', { class: 'setup-actions' }, h('button', { class: 'btn primary large', onclick: finish }, 'Open my widget')),
+  ];
+}
+
+function wizBack() {
+  if (!wiz) return null;
+  if (wiz.step === 'pick') return wiz.from || S.firstRunDone ? leaveWizard : S.demo ? null : () => go('welcome');
+  if (wiz.step === 'connect') return wiz.i > 0 ? () => go('connect', wiz.i - 1) : wiz.from?.detailId ? leaveWizard : () => go('pick');
+  if (wiz.step === 'done') return wiz.queue.length ? () => go('connect', wiz.queue.length - 1) : () => go('pick');
+  return null;
+}
+
+function connectedLine(p, u) {
+  const g = u?.gauge;
+  if (g?.kind === 'quota') return `${compact(g.remaining)} ${g.unit} left on your plan.`;
+  if (g?.kind === 'credits' && g.remaining != null) return `${money(g.remaining, u.result?.currency)} left.`;
+  if (u?.result) return `${money(monthToDate(u.result))} spent so far this month.`;
+  const st = setupState[p.id];
+  if (st?.spend != null) return `${money(st.spend)} spent so far this month.`;
+  return 'Your first numbers will appear in a moment.';
+}
+
+function renderSetup() {
+  const el = $('#setup');
+  if (!wiz) wiz = { step: S.startStep || 'welcome', picks: new Set(), queue: [], i: 0, from: null, have: new Set(S.platforms.map((p) => p.type)) };
+  const body = wiz.step === 'welcome' ? welcomeStep()
+    : wiz.step === 'pick' ? pickStep()
+    : wiz.step === 'connect' ? connectStep()
+    : doneStep();
+  if (!body) return;
+  el.replaceChildren(...[body].flat().filter(Boolean));
+  el.dataset.step = wiz.step;
+  renderHeader();
+  fit();
+  const first = el.querySelector('input.key');
+  if (first && !first.value && document.activeElement === document.body) first.focus();
+}
+
+// ---------- layout ----------
+function fit() {
+  requestAnimationFrame(() => widget.setHeight(document.getElementById('app').getBoundingClientRect().height + 12));
+}
+
+function render() {
+  applyLook();
+  renderHeader();
+  const settingsOn = view === 'settings';
+  const setupOn = view === 'setup';
+  $('#settings').hidden = !settingsOn;
+  $('#setup').hidden = !setupOn;
+  $('#list').hidden = settingsOn || setupOn;
+  $('#foot').hidden = settingsOn || setupOn;
+  if (settingsOn) renderSettings();
+  else if (setupOn) renderSetup();
+  else renderList();
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (view === 'setup') { const back = wizBack(); if (back) back(); return; }
+  if (view === 'settings' && detailId) openDetail(null);
+  else if (view === 'settings') setView('list');
+});
+
+// ---------- start ----------
+(async function start() {
+  S = await widget.getSettings();
+  U = await widget.getUsage();
+  if (!S.firstRunDone && !S.demo) view = 'setup';
+  widget.on('usage', (u) => {
+    if (window.__stress) return; // layout stress test (scripts) holds its own data
+    U = u;
+    if (view === 'list') renderList();
+    if (view === 'setup') renderSetup();
+    renderHeader();
+  });
+  widget.on('refreshing', (r) => {
+    refreshing = r;
+    renderHeader();
+    if (view === 'list') renderList();
+  });
+  widget.on('navigate', (where) => {
+    if (where === 'settings' && view !== 'setup') { detailId = null; setView('settings'); }
+  });
+  widget.on('settings', (s) => {
+    S = s;
+    renderHeader();
+  });
+  render();
+  setInterval(() => view === 'list' && renderList(), 60 * 1000);
+})();
