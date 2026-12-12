@@ -364,9 +364,10 @@ function detail(p, u) {
       ]).flat()));
   }
   const t = KINDS()[p.type];
-  if (t?.kind === 'spend' && !p.options?.manual && !(g && g.fromApi)) {
+  if ((t?.kind === 'spend' || p.options?.manual) && !(g && g.fromApi)) {
+    const hasCredits = (p.gauge.grants || []).some((x) => Number(x.amount) > 0);
     out.push(h('div', { class: 'card-links' },
-      h('button', { class: 'link', onclick: () => addCredits(p) }, g && g.kind === 'credits' && !g.needsSetup ? 'Add another credit' : 'Add credits'),
+      h('button', { class: 'link', onclick: () => startCredits(p, { another: hasCredits }) }, hasCredits ? 'Add another credit' : 'Add credits'),
       g && g.kind === 'credits' ? h('button', { class: 'link', onclick: () => { tab = 'platforms'; detailId = p.id; setView('settings'); } }, 'Edit credits') : null,
       t.usageUrl ? h('button', { class: 'link', onclick: () => widget.openLink(t.usageUrl) }, `${t.usageLabel || 'Open usage'} ↗`) : null));
   }
@@ -581,23 +582,6 @@ function servicesTab() {
   ];
 }
 
-// Switch a service to credits and open its page with a new credit ready to fill in.
-function addCredits(p) {
-  const live = plat(p.id) || p;
-  const grants = live.gauge.grants || [];
-  // Reuse a row that was opened earlier and left empty, so they don't pile up.
-  const empty = grants.some((g) => !(Number(g.amount) > 0));
-  live.gauge = { ...live.gauge, mode: 'credits', source: 'manual', grants: empty ? grants : [...grants, creditGrant(null, todayYmd(), null, grants.length ? '' : 'Credits')] };
-  save(true);
-  tab = 'platforms';
-  detailId = live.id;
-  setView('settings');
-  requestAnimationFrame(() => {
-    const inputs = [...$('#settings').querySelectorAll('.grant input[type="number"]')];
-    const target = inputs.find((i) => !(Number(i.value) > 0)) || inputs[inputs.length - 1];
-    if (target) { target.focus(); target.scrollIntoView({ block: 'nearest' }); }
-  });
-}
 function openDetail(id) {
   flushSave();
   detailId = id;
@@ -610,12 +594,17 @@ function connectionRows(p, t) {
     const credits = p.gauge.mode === 'credits';
     const today = new Date().toISOString().slice(0, 10);
     return [
-      credits
-        ? cell('Credit left (USD)', num(p.gauge.grants?.[0]?.amount, (v) => {
-            p.gauge.grants = [{ label: 'Prepaid credits', amount: v, asOf: today, expires: p.gauge.grants?.[0]?.expires || null }];
-            p.options.manualAsOf = today; save();
-          }))
-        : cell('Spent this month (USD)', num(p.options.manualSpent, (v) => { p.options.manualSpent = v; p.options.manualAsOf = today; save(); })),
+      // One "left today" box per credit; typing a new number restarts that credit from today.
+      ...(credits
+        ? (p.gauge.grants?.length ? p.gauge.grants : [{ label: 'Prepaid credits', amount: null, asOf: today, expires: null }]).map((gr, i, all) =>
+            cell(all.length > 1 ? `${gr.label || `Credit ${i + 1}`} left (USD)` : 'Credit left (USD)', num(gr.amount, (v) => {
+              const list = p.gauge.grants?.length ? p.gauge.grants : [gr];
+              list[i] = { ...list[i], amount: v, asOf: today };
+              delete list[i].received;
+              p.gauge.grants = list;
+              p.options.manualAsOf = today; save();
+            })))
+        : [cell('Spent this month (USD)', num(p.options.manualSpent, (v) => { p.options.manualSpent = v; p.options.manualAsOf = today; save(); }))]),
       t.billingUrl ? h('button', { class: 'cell tap', onclick: () => widget.openLink(t.billingUrl) }, h('span', { class: 'name' }, `${t.billingLabel || `Open ${t.name} billing`} ↗`)) : null,
       t.keyLabel ? h('button', { class: 'cell tap', onclick: () => { setupState[p.id] = { useKey: true }; startWizard('connect', { queue: [p.id], from: { view: 'settings', detailId: p.id } }); } }, h('span', { class: 'name' }, 'Use a management key instead')) : null,
     ];
@@ -656,7 +645,7 @@ function gaugeSections(p, t) {
   if (g.mode === 'spend') {
     rows.push(cell('Monthly limit (USD)', num(g.limit, (v) => { g.limit = v; save(); }, { placeholder: 'None' })));
     out.push(section('Gauge', rows, 'The bar fills toward your limit and warns at 75% and 90%.'));
-    out.push(section(null, [h('button', { class: 'cell tap', onclick: () => addCredits(p) }, h('span', { class: 'name' }, h('span', { class: 'link' }, 'Add credits…')))],
+    out.push(section(null, [h('button', { class: 'cell tap', onclick: () => startCredits(p) }, h('span', { class: 'name' }, h('span', { class: 'link' }, 'Add credits…')))],
       'Got free or prepaid credits? Add them and the bar drains as you use them.'));
   } else {
     if (t.hasBalanceApi) rows.push(cell(`Balance from ${t.name}`, sw(g.source === 'api', (v) => { g.source = v ? 'api' : 'manual'; save(); renderSettings(); })));
@@ -957,9 +946,15 @@ function connectStep() {
         h('span', { class: 'badge' }, icon('check')),
         h('h2', { class: 'setup-title' }, `${t.name} is connected`),
         h('p', { class: 'setup-sub' }, connectedLine(p, U[p.id]))),
-      ...(t.kind === 'spend' && !(t.hasBalanceApi && p.gauge.source === 'api') ? creditQuestion(p, t, st) : []),
       h('div', { class: 'setup-actions' },
-        h('button', { class: 'btn primary large', onclick: () => { if (saveCreditAnswer(p, st)) next(); } }, last ? (wiz.from ? 'Done' : 'Next') : `Next: ${plat(wiz.queue[wiz.i + 1])?.name || 'next service'}`)),
+        creditsEligible(p)
+          ? h('button', { class: 'btn primary large', onclick: () => {
+              // A few questions about credits, then on to the next service.
+              const i = wiz.i;
+              wiz.quiz = newQuiz(p, { onDone: next, onSkip: next, onBack: () => go('connect', i) });
+              go('credits', i);
+            } }, 'Continue')
+          : h('button', { class: 'btn primary large', onclick: next }, last ? (wiz.from ? 'Done' : 'Next') : `Next: ${plat(wiz.queue[wiz.i + 1])?.name || 'next service'}`)),
     ];
   }
 
@@ -1082,52 +1077,19 @@ function manualStep(p, t, st, next, count) {
   ];
 }
 
-// "Do you have prepaid or free credits?" Most vendors' APIs don't report credit
-// balances, so we ask once, right after connecting, while the user is on the vendor's site.
+// Most vendors' APIs don't report credit balances, so credits are asked about
+// (see the questionnaire below) and stored with the day they start counting.
 const todayYmd = () => new Date().toISOString().slice(0, 10);
 const dayBefore = (ymdStr) => new Date(new Date(ymdStr + 'T12:00:00Z').getTime() - 864e5).toISOString().slice(0, 10);
 function creditGrant(amount, received, expires, label = 'Credits') {
   // Spend from the day it was received onward comes off the credit.
   return { label, amount, received, asOf: dayBefore(received), expires: expires || null };
 }
-function creditQuestion(p, t, st) {
-  const c = st.credit || { has: p.gauge.mode === 'credits', amount: '', received: todayYmd(), expires: '' };
-  const setC = (patch, rerender = false) => { const cur = setupState[p.id]?.credit || c; setupState[p.id] = { ...setupState[p.id], credit: { ...cur, ...patch } }; if (rerender) renderSetup(); };
-  const rows = [
-    payOption(p, 'spend', 'No, I pay a monthly bill', 'The bar fills up toward a limit you choose.', () => setC({ has: false }, true), !c.has),
-    payOption(p, 'credits', 'Yes, I have credits', 'Prepaid or free. The bar drains as you use them.', () => setC({ has: true }, true), c.has),
-  ];
-  const fields = c.has ? h('div', { class: 'credit-form' },
-    h('label', { class: 'field-label', for: `cr-amt-${p.id}` }, 'Credit amount (USD)'),
-    h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', id: `cr-amt-${p.id}`, class: 'w-full', placeholder: 'e.g. 200', value: c.amount, oninput: (e) => setC({ amount: e.target.value }) }),
-    h('div', { class: 'two' },
-      h('div', {}, h('label', { class: 'field-label', for: `cr-rec-${p.id}` }, 'Received'),
-        h('input', { type: 'date', id: `cr-rec-${p.id}`, class: 'w-full', value: c.received, oninput: (e) => setC({ received: e.target.value || todayYmd() }) })),
-      h('div', {}, h('label', { class: 'field-label', for: `cr-exp-${p.id}` }, 'Expires (if it does)'),
-        h('input', { type: 'date', id: `cr-exp-${p.id}`, class: 'w-full', value: c.expires, oninput: (e) => setC({ expires: e.target.value }) }))),
-    billingButton(t),
-    st.creditError ? h('div', { class: 'form-error', role: 'alert' }, icon('alert'), h('span', {}, st.creditError)) : null,
-    h('p', { class: 'hint' }, `${t.name} doesn’t report credit balances, so find the amount on its billing page. Only spend from the day you received it counts against it.`)) : null;
-  return [section(`Do you have prepaid or free credits on ${t.name}?`, rows), fields];
-}
 // Opens the vendor's own page with the credit balance, so the amount and dates can be checked.
 function billingButton(t) {
   if (!t.billingUrl) return null;
   return h('button', { class: 'btn w-full', onclick: () => widget.openLink(t.billingUrl) }, `${t.billingLabel || `Open ${t.name} billing`} ↗`);
 }
-function saveCreditAnswer(p, stAtRender) {
-  const st = setupState[p.id] || stAtRender; // typed values live here, not in the render-time copy
-  const c = st.credit;
-  if (!c) return true; // untouched: keep what the service already has
-  if (!c.has) { p.gauge = { ...p.gauge, mode: 'spend' }; save(); return true; }
-  const amount = Number(c.amount);
-  if (!(amount > 0)) { setupState[p.id] = { ...st, creditError: 'Enter the credit amount, or choose “No”.' }; renderSetup(); return false; }
-  p.gauge = { ...p.gauge, mode: 'credits', source: 'manual', grants: [creditGrant(amount, c.received || todayYmd(), c.expires || null)] };
-  delete setupState[p.id];
-  save(true).then(() => widget.refresh().then((u) => { U = u; }));
-  return true;
-}
-
 function payOption(p, mode, title, sub, onpick, selected) {
   if (onpick) {
     return h('button', { class: `pick ${selected ? 'on' : ''}`, role: 'radio', 'aria-checked': String(!!selected), onclick: onpick },
@@ -1140,6 +1102,193 @@ function payOption(p, mode, title, sub, onpick, selected) {
     onclick: () => { p.gauge.mode = mode; save(); renderSetup(); },
   }, h('span', { class: 'pick-text' }, h('span', { class: 'name' }, title), h('span', { class: 'sub' }, sub)),
   h('span', { class: 'tick', 'aria-hidden': 'true' }, on ? icon('check') : null));
+}
+
+// ---------- credits questionnaire ----------
+// One question per screen, so people only answer about credits they actually have.
+// The answers set the service's credits, its bar and what its card shows.
+const Q = window.Questionnaire;
+function creditsEligible(p) {
+  const t = KINDS()[p.type] || {};
+  return !!p && (p.options?.manual || (t.kind === 'spend' && !(t.hasBalanceApi && p.gauge.source === 'api')));
+}
+function newQuiz(p, opts = {}) {
+  const credits = Q.fromGrants(p.gauge.grants || []);
+  const focus = p.gauge.mode === 'credits' && credits.length ? 'credits' : p.gauge.limit ? 'limit' : 'spend';
+  const q = { pid: p.id, step: credits.length ? 'more' : 'free', hist: [], credits, draft: null, focus, limit: p.gauge.limit ?? '', spent: p.options?.manualSpent ?? '', ans: {}, onDone: opts.onDone || null, onSkip: opts.onSkip || null, onBack: opts.onBack || null };
+  if (opts.another && credits.length) { q.hist.push(snap(q)); q.step = 'kind'; }
+  return q;
+}
+// Open the questionnaire from the widget or Settings.
+function startCredits(p, opts = {}) {
+  const live = plat(p.id) || p;
+  flushSave();
+  wiz = { step: 'credits', picks: new Set(), queue: [], i: 0, from: opts.from || { view: view === 'settings' ? 'settings' : 'list', detailId: view === 'settings' ? live.id : null }, have: new Set(S.platforms.map((x) => x.type)), quiz: newQuiz(live, opts) };
+  view = 'setup';
+  S.collapsed = false;
+  render();
+}
+const snap = (q) => JSON.parse(JSON.stringify({ step: q.step, credits: q.credits, draft: q.draft, focus: q.focus, focusPicked: !!q.focusPicked, limit: q.limit, spent: q.spent, ans: q.ans }));
+function qGo(step, patch = {}) {
+  const q = wiz.quiz;
+  q.hist.push(snap(q));
+  Object.assign(q, patch, { step });
+  delete q.ans[step]; // arriving fresh: nothing picked yet (Back restores the earlier pick)
+  go('credits', wiz.i);
+}
+function qBack() {
+  const q = wiz.quiz;
+  if (q.hist.length) { Object.assign(q, q.hist.pop()); go('credits', wiz.i); return; }
+  if (q.onBack) q.onBack(); else leaveWizard();
+}
+function qSkip() {
+  const q = wiz.quiz;
+  if (q.onSkip) q.onSkip(); else leaveWizard();
+}
+async function qFinish() {
+  const q = wiz.quiz;
+  const p = plat(q.pid);
+  const out = Q.apply(p, { credits: q.credits, focus: q.focus, limit: q.limit, spent: q.spent });
+  p.gauge = out.gauge;
+  p.show = out.show;
+  p.options = out.options;
+  p.expanded = true;
+  await save(true);
+  if (q.onDone) return q.onDone();
+  leaveWizard();
+  showSaved();
+}
+// A Yes/No (or one-of) answer that moves on as soon as it's picked.
+function answer(key, value, title, sub, onpick) {
+  const q = wiz.quiz;
+  const on = q.ans[key] === value;
+  return h('button', { class: `pick ${on ? 'on' : ''}`, role: 'radio', 'aria-checked': String(on), onclick: () => { q.ans[key] = value; onpick(); } },
+    h('span', { class: 'pick-text' }, h('span', { class: 'name' }, title), sub ? h('span', { class: 'sub' }, sub) : null),
+    h('span', { class: 'tick', 'aria-hidden': 'true' }, on ? icon('check') : null));
+}
+function laterLink() {
+  return h('button', { class: 'link center', onclick: qSkip }, 'I’ll set this up later');
+}
+function creditLine(c) {
+  const bits = [money(Number(c.amount), null, true), c.kind === 'free' ? 'free' : 'left'];
+  const exp = c.expires ? `expires ${new Date(c.expires + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: c.expires.slice(0, 4) === todayYmd().slice(0, 4) ? undefined : 'numeric' })}` : 'no expiry';
+  return `${bits.join(' ')} · ${exp}`;
+}
+function creditForm(p, t, kind) {
+  const q = wiz.quiz;
+  const d = q.draft || { kind, amount: '', received: todayYmd(), expires: '' };
+  q.draft = d;
+  const free = kind === 'free';
+  const go_ = h('button', { class: 'btn primary large', disabled: Number(d.amount) > 0 ? null : true }, 'Continue');
+  const amt = h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', class: 'w-full', id: 'q-amt', placeholder: free ? 'e.g. 200' : 'e.g. 35.50', value: d.amount,
+    oninput: (e) => { d.amount = e.target.value; go_.disabled = !(Number(d.amount) > 0); },
+    onkeydown: (e) => { if (e.key === 'Enter' && Number(d.amount) > 0) go_.click(); } });
+  go_.addEventListener('click', () => {
+    const credits = [...q.credits, { ...d, amount: Number(d.amount) }];
+    qGo(free && !q.loop ? 'bought' : 'more', { credits, draft: null });
+  });
+  const fields = [
+    h('label', { class: 'field-label', for: 'q-amt' }, free ? 'Amount (USD)' : 'Left today (USD)'), amt,
+    h('div', { class: 'two' },
+      free ? h('div', {}, h('label', { class: 'field-label', for: 'q-rec' }, 'When did you get it?'),
+        h('input', { type: 'date', id: 'q-rec', class: 'w-full', max: todayYmd(), value: d.received, oninput: (e) => { d.received = e.target.value || todayYmd(); } })) : null,
+      h('div', { class: free ? '' : 'span-2' }, h('label', { class: 'field-label', for: 'q-exp' }, 'When does it expire?'),
+        h('input', { type: 'date', id: 'q-exp', class: 'w-full', min: todayYmd(), value: d.expires, oninput: (e) => { d.expires = e.target.value; } }))),
+    h('p', { class: 'hint' }, free
+      ? 'Leave the expiry empty if it doesn’t expire. Spend from the day you got it comes off this credit.'
+      : `${t.name}’s billing page shows what’s left. Leave the expiry empty if it doesn’t expire.`),
+  ];
+  setTimeout(() => { if (amt.isConnected) amt.focus({ preventScroll: true }); }, 0);
+  return [
+    wizHead(free ? `How much did ${t.name} give you?` : 'How much is left today?', free ? null : 'Open the billing page and copy the balance.'),
+    !free ? h('div', { class: 'card-step' }, billingButton(t)) : null,
+    h('div', { class: 'credit-form q-form' }, fields),
+    free && t.billingUrl ? h('div', { class: 'card-step' }, billingButton(t)) : null,
+    h('div', { class: 'setup-actions' }, go_, laterLink()),
+  ];
+}
+function creditsStep() {
+  const q = wiz.quiz;
+  const p = plat(q.pid);
+  if (!p) { leaveWizard(); return null; }
+  const t = KINDS()[p.type] || {};
+  const inSetup = !!q.onDone;
+  const top = [inSetup && !wiz.from ? progress(2) : null, h('p', { class: 'eyebrow-step' }, `${t.name} · Credits`)];
+  if (q.step === 'free') {
+    return [...top,
+      wizHead(`Is ${t.name} giving you any free credits?`, 'For example a monthly grant, a promotion or a startup program.'),
+      section(null, [
+        answer('free', 'yes', 'Yes', 'I’ll tell you how much and when.', () => qGo('free-form', { draft: null, loop: false })),
+        answer('free', 'no', 'No', null, () => qGo('bought', { loop: false })),
+      ]),
+      h('div', { class: 'setup-actions' }, laterLink())];
+  }
+  if (q.step === 'bought') {
+    return [...top,
+      wizHead(`Have you bought ${t.name} credits that aren’t used up?`, 'Prepaid credits you paid for in advance.'),
+      section(null, [
+        answer('bought', 'yes', 'Yes', 'I’ll copy what’s left from the billing page.', () => qGo('bought-form', { draft: null, loop: false })),
+        answer('bought', 'no', 'No', null, () => qGo(q.credits.length ? 'more' : 'focus')),
+      ]),
+      h('div', { class: 'setup-actions' }, laterLink())];
+  }
+  if (q.step === 'free-form') return [...top, ...creditForm(p, t, 'free')];
+  if (q.step === 'bought-form') return [...top, ...creditForm(p, t, 'bought')];
+  if (q.step === 'more') {
+    const names = Q.names(q.credits);
+    const list = q.credits.map((c, i) => h('div', { class: 'cell' },
+      h('span', { class: 'q-credit' }, h('span', { class: 'name' }, names[i]), h('span', { class: 'sub' }, creditLine(c))),
+      iconBtn('close', `Remove ${names[i]}`, () => { const credits = q.credits.filter((_, k) => k !== i); qGo(credits.length ? 'more' : 'free', { credits }); })));
+    return [...top,
+      wizHead('Any other credits?', q.credits.length === 1 ? 'Here’s the credit you’ve added so far.' : `Here are the ${q.credits.length} credits you’ve added so far.`),
+      section(null, list),
+      section(null, [
+        answer('more', 'yes', 'Yes, add another', null, () => qGo('kind', { loop: true })),
+        answer('more', 'no', 'No, that’s all', null, () => qGo('focus')),
+      ]),
+      h('div', { class: 'setup-actions' }, laterLink())];
+  }
+  if (q.step === 'kind') {
+    return [...top,
+      wizHead('What kind of credit is it?'),
+      section(null, [
+        answer('kind', 'free', 'Free credits', 'Given to you, for example each month or in a promotion.', () => qGo('free-form', { draft: null, loop: true })),
+        answer('kind', 'bought', 'Bought credits', 'Paid for in advance.', () => qGo('bought-form', { draft: null, loop: true })),
+      ]),
+      h('div', { class: 'setup-actions' }, laterLink())];
+  }
+  // focus: what the bar and card are for
+  const has = q.credits.length > 0;
+  if (!has && q.focus === 'credits') q.focus = 'spend';
+  // Someone who just told us about credits most likely wants to watch them.
+  if (has && !q.focusPicked) q.focus = 'credits';
+  const pickFocus = (f) => () => { q.focus = f; q.focusPicked = true; go('credits', wiz.i); };
+  const opt = (f, title, sub) => h('button', { class: `pick ${q.focus === f ? 'on' : ''}`, role: 'radio', 'aria-checked': String(q.focus === f), onclick: pickFocus(f) },
+    h('span', { class: 'pick-text' }, h('span', { class: 'name' }, title), h('span', { class: 'sub' }, sub)),
+    h('span', { class: 'tick', 'aria-hidden': 'true' }, q.focus === f ? icon('check') : null));
+  const finish = h('button', { class: 'btn primary large', onclick: qFinish }, inSetup ? 'Continue' : 'Show my widget');
+  const valid = () => (q.focus !== 'limit' || Number(q.limit) > 0);
+  finish.disabled = valid() ? null : true;
+  const extra = [];
+  if (q.focus === 'limit') {
+    extra.push(h('label', { class: 'field-label', for: 'q-limit' }, 'Monthly limit (USD)'),
+      h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', id: 'q-limit', class: 'w-full', placeholder: 'e.g. 100', value: q.limit,
+        oninput: (e) => { q.limit = e.target.value; finish.disabled = valid() ? null : true; } }));
+  }
+  if (p.options?.manual && q.focus !== 'credits') {
+    extra.push(h('label', { class: 'field-label', for: 'q-spent' }, 'Spent this month so far (USD)'),
+      h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', id: 'q-spent', class: 'w-full', placeholder: '0.00', value: q.spent, oninput: (e) => { q.spent = e.target.value; } }),
+      h('p', { class: 'hint' }, `${t.name} doesn’t share this with Tokentank, so copy it from the console.`));
+  }
+  return [...top,
+    wizHead(`What matters most to you for ${t.name}?`, 'This sets the bar and what the card shows. You can change it later.'),
+    section(null, [
+      has ? opt('credits', 'What’s left of my credits', 'The bar drains as you use them, and shows when they expire.') : null,
+      opt('spend', 'My total spend this month', 'The bar shows this month’s spend, with a month-end forecast.'),
+      opt('limit', 'Staying under a monthly limit', 'The bar fills toward your limit and warns at 75% and 90%.'),
+    ]),
+    extra.length ? h('div', { class: 'credit-form q-form' }, extra) : null,
+    h('div', { class: 'setup-actions' }, finish, laterLink())];
 }
 
 function placeDiagram() {
@@ -1187,6 +1336,7 @@ function wizBack() {
   if (!wiz) return null;
   if (wiz.step === 'pick') return wiz.from || S.firstRunDone ? leaveWizard : S.demo ? null : () => go('welcome');
   if (wiz.step === 'connect') return wiz.i > 0 ? () => go('connect', wiz.i - 1) : wiz.from?.detailId ? leaveWizard : () => go('pick');
+  if (wiz.step === 'credits') return qBack;
   if (wiz.step === 'done') return wiz.queue.length ? () => go('connect', wiz.queue.length - 1) : () => go('pick');
   return null;
 }
@@ -1207,6 +1357,7 @@ function renderSetup() {
   const body = wiz.step === 'welcome' ? welcomeStep()
     : wiz.step === 'pick' ? pickStep()
     : wiz.step === 'connect' ? connectStep()
+    : wiz.step === 'credits' ? creditsStep()
     : doneStep();
   if (!body) return;
   el.replaceChildren(...[body].flat().filter(Boolean));

@@ -345,3 +345,10 @@ input[type="checkbox"]:disabled, select:disabled, input:disabled { opacity: 0.5;
 .grants-list { margin-top: 8px; padding-top: 8px; box-shadow: inset 0 1px 0 var(--separator); }
 .card-links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; }
 .grants-list .sub { display: block; font-size: 11px; line-height: 14px; color: var(--tertiary); }
+
+/* Credits questionnaire */
+.q-form { margin: 0 0 16px; }
+.q-form .two .span-2 { grid-column: 1 / -1; }
+.q-credit { flex: 1; display: grid; gap: 1px; min-width: 0; }
+.q-credit .name { font-weight: 500; }
+.q-credit .sub { font-size: 11px; line-height: 14px; color: var(--secondary); }

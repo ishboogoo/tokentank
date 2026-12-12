@@ -27,7 +27,7 @@ Tokentank puts every balance in one small window that stays on screen. It fills 
 
 - **Spend that fills up** toward a monthly limit you choose, with a month-end forecast.
 - **Credits that drain down**, from the vendor's balance where it has one, or from credits you add with their expiry dates.
-- **Credits you add**: most vendors don't report credit balances, so setup asks for each credit's amount, date received and expiry, then counts only spend from that day. The widget leads with "$X left of $200, expires in N days".
+- **Credits you add**: most vendors don't report credit balances, so a few short questions ask about your free and bought credits (amount, when you got them, when they expire) and what you want to watch, then set up the card for you. Only spend from each credit's start counts against it. The widget leads with "$X left of $200, expires in N days".
 - **Expiring credits**: days left, the daily pace to use them up, and how much would go unused.
 - **Spending spikes**: spend per hour against your usual pace, with a notification when it jumps (a looping agent, say).
 - **Split by** model, project/workspace or API key.
