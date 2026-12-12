@@ -110,7 +110,7 @@ function computeGauge(gauge = {}, result, now = new Date()) {
     const fraction = total ? Math.max(0, Math.min(1, remaining / total)) : null;
     const withLeft = pool
       .filter((g) => g.left > 0.005 && g.expires)
-      .map((g) => ({ label: g.label, left: g.left, expires: g.expires, daysLeft: daysLeft(g.expires, now), monthly: g.monthly }));
+      .map((g) => ({ label: g.label, left: g.left, expires: g.expires, daysLeft: daysLeft(g.expires, now), monthly: g.monthly, covers: g.covers }));
     return {
       kind: 'credits',
       spend,

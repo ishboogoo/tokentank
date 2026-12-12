@@ -31,9 +31,13 @@ Tokentank puts every balance in one small window that stays on screen. It fills 
 - **Credits that drain down**, from the vendor's balance where it has one, or from credits you add with their expiry dates.
 - **Credits you add**: most vendors don't report credit balances, so a few short questions ask about your free and bought credits (amount, when you got them, when they expire) and what you want to watch, then set up the card for you. Only spend from each credit's start counts against it. Monthly plan credits refill on their own, and on Claude each credit only pays for the products it covers (plan credits don't pay for Claude Code). "Match billing page" re-syncs a credit in one step. The widget leads with "$X left of $200, expires in N days".
 - **Expiring credits**: days left, the daily pace to use them up, and how much would go unused.
+- **Use it or lose it**: a warning when, at your current pace, part of a credit would expire or be lost at its monthly refill.
+- **Subscriptions** like Claude Max, ChatGPT Plus or SuperGrok counted in the total, so the top number is your whole AI bill.
+- **Budgets** for one API key, project or model, weekly or monthly, with alerts at 80% and 100%.
+- **History**: the last 30 days of spend by service, and a CSV export for taxes and invoices.
 - **Spending spikes**: spend per hour against your usual pace, with a notification when it jumps (a looping agent, say).
 - **Split by** model, project/workspace or API key.
-- **Alerts** as system notifications: near a limit, low credit, credits expiring, spikes.
+- **Alerts** as system notifications: near a limit, low credit, credits expiring or going unused, budgets, spikes.
 - **Small and out of the way**: always on top or not, collapse to one line, hide to the tray. Follows light and dark mode.
 - **Guided setup**: tick your services, then connect them one at a time: a few short steps, a button to the key page, paste, Connect. Pasting the wrong kind of key is caught straight away. Not ready for keys? Try it with sample data first.
 - **Accessible**: keyboard focus, screen-reader labels, WCAG AA text contrast, reduced motion respected.

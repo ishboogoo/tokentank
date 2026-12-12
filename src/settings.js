@@ -16,8 +16,9 @@ const DEFAULTS = {
   currency: { code: 'USD', rate: 1 },
   opacity: 0.94,
   collapsed: false,
-  alerts: { limits: true, spikes: true, expiry: true, expiryDays: 7, spikeFactor: 3, spikeMinPerHour: 1 },
+  alerts: { limits: true, spikes: true, expiry: true, expiryDays: 7, spikeFactor: 3, spikeMinPerHour: 1, waste: true, budgets: true },
   platforms: [], // added from the setup screen
+  subscriptions: [], // flat monthly plans counted in the total: { name, amount, currency }
   window: null,
 };
 
@@ -36,6 +37,7 @@ function platform(id, type, name, options = {}, kind = 'spend') {
     expanded: false,
     options: { breakdown: 'model', ...options },
     gauge,
+    budgets: [], // { by, label, amount, period }
     show: { gauge: true, forecast: true, burn: false, breakdown: true, chart: true, daysLeft: true },
   };
 }

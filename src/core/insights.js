@@ -50,6 +50,23 @@ function burnPerHour(samples, now = Date.now(), windowHours = 3) {
   return Math.max(0, (latest.spend - ref.spend) / hours);
 }
 
+/**
+ * Average daily spend over the last 7 full days. With `covers` (the products a
+ * credit pays for) and a per-product split, only that spend counts.
+ */
+function dailyPace(daily, now = new Date(), covers = null) {
+  const today = now.toISOString().slice(0, 10);
+  const past = (daily || []).filter((d) => d.date < today).slice(-7);
+  if (!past.length) return null;
+  const counted = (d) => {
+    if (!Array.isArray(covers) || !d.by) return Number(d.usd) || 0;
+    let sum = 0;
+    for (const [product, usd] of Object.entries(d.by)) if (product === 'null' || covers.includes(product)) sum += Number(usd) || 0;
+    return sum;
+  };
+  return past.reduce((a, d) => a + counted(d), 0) / past.length;
+}
+
 function daysUntil(dateStr, now = new Date()) { // kept for callers outside the gauge
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
   // Credits are treated as usable through the end of that day (UTC).
@@ -82,9 +99,13 @@ function computeInsights({ gauge = {}, gaugeInfo, result, samples, alerts = {}, 
       out.daysLeft = next.daysLeft;
       out.expiringAmount = next.left;
       out.expiringLabel = next.label;
+      out.expiringOn = next.expires;
+      out.expiringMonthly = !!next.monthly;
       if (next.daysLeft > 0) out.perDayToUseUp = next.left / next.daysLeft;
-      // At your usual pace, how much of it would go unused?
-      if (pace != null) out.wouldWaste = Math.max(0, next.left - pace * next.daysLeft);
+      // At your usual pace of spend this credit can pay for, how much would go unused?
+      const eligible = dailyPace(result.daily, now, next.covers);
+      const usePace = eligible != null ? eligible : pace;
+      if (usePace != null) out.wouldWaste = Math.max(0, next.left - usePace * next.daysLeft);
     }
     if (pace && gaugeInfo.remaining != null) out.runsOutInDays = Math.max(0, gaugeInfo.remaining) / pace;
   }
@@ -116,7 +137,30 @@ function pendingAlerts({ name, gaugeInfo, insights, alerts = {}, sent = {}, toda
     const d = Math.ceil(insights.daysLeft);
     once('expiry', `${name}: credits expire in ${d} day${d === 1 ? '' : 's'}`, `"${insights.expiringLabel}" still has credit left. Use it before it expires.`);
   }
+  // Use it or lose it: at the current pace, part of a credit expires unused.
+  // Only within two weeks of the date, for at least $1 or 5% of what's left,
+  // and at most every 3 days.
+  const waste = insights && insights.wouldWaste;
+  if (alerts.waste !== false && waste != null && insights.daysLeft != null && insights.daysLeft <= 14 && waste >= Math.max(1, 0.05 * (insights.expiringAmount || 0))) {
+    const last = sent.waste;
+    const quiet = last && today && (Date.parse(today) - Date.parse(last)) / 864e5 < 3;
+    if (!quiet) {
+      const when = insights.expiringOn ? formatDay(insights.expiringMonthly ? nextDay(insights.expiringOn) : insights.expiringOn) : null;
+      out.push({
+        key: 'waste',
+        title: `${name}: $${waste.toFixed(2)} of credit may go unused`,
+        body: `At your current pace, $${waste.toFixed(2)} of "${insights.expiringLabel}" ${insights.expiringMonthly ? 'is lost when it refills' : 'expires unused'}${when ? ` on ${when}` : ''}.`,
+      });
+    }
+  }
   return out;
 }
+function nextDay(s) {
+  return new Date(Date.parse(s + 'T00:00:00Z') + 864e5).toISOString().slice(0, 10);
+}
+function formatDay(s) {
+  const d = new Date(s + 'T12:00:00Z');
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
 
-module.exports = { forecastMonth, baselinePerHour, burnPerHour, daysUntil, computeInsights, pendingAlerts, daysInMonthUTC };
+module.exports = { forecastMonth, baselinePerHour, burnPerHour, dailyPace, daysUntil, computeInsights, pendingAlerts, daysInMonthUTC };

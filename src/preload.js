@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('widget', {
   testKey: (id, key, extra) => ipcRenderer.invoke('key:test', { id, key, extra }),
   getUsage: () => ipcRenderer.invoke('usage:get'),
   refresh: () => ipcRenderer.invoke('usage:refresh'),
+  getHistory: (days) => ipcRenderer.invoke('history:get', days),
+  exportCsv: (csv) => ipcRenderer.invoke('history:export', csv),
   setHeight: (h) => ipcRenderer.send('window:height', h),
   hide: () => ipcRenderer.send('window:hide'),
   setOnTop: (on) => ipcRenderer.send('window:ontop', on),

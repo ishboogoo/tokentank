@@ -1,5 +1,6 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, nativeTheme, shell, safeStorage, Notification, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, nativeTheme, shell, safeStorage, Notification, screen, dialog } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const { Store, PRESETS, platform } = require('./settings');
 const { KeyStore } = require('./keystore');
@@ -7,6 +8,7 @@ const { TYPES, GUIDES, demo } = require('./providers');
 const { rangeFor, ymd } = require('./core/periods');
 const { computeGauge } = require('./core/gauge');
 const { computeInsights, pendingAlerts } = require('./core/insights');
+const budgets = require('./core/budgets');
 const { fitHeight } = require('./core/windowfit');
 
 const DEMO = process.argv.includes('--demo') || process.env.TOKENTANK_DEMO === '1';
@@ -236,8 +238,8 @@ function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
 
-async function fetchOne(p) {
-  const { start, end } = rangeFor(p.gauge);
+async function fetchOne(p, range = null) {
+  const { start, end } = range || rangeFor(p.gauge);
   const rangeKey = ymd(start);
   const type = TYPES[p.type];
   if (!type) throw new Error('Unknown platform type');
@@ -259,7 +261,11 @@ async function updateOne(p, s, { alerts = true } = {}) {
     const insights = computeInsights({ gauge: p.gauge, gaugeInfo: gauge, result, samples, alerts: s.alerts });
     latest[p.id] = { result, gauge, insights, error: null, updatedAt: Date.now(), since: ymd(start) };
     if (!alerts) return;
-    for (const a of pendingAlerts({ name: p.name, gaugeInfo: gauge, insights, alerts: s.alerts, sent: store.sent(p.id), today })) {
+    const due = [
+      ...pendingAlerts({ name: p.name, gaugeInfo: gauge, insights, alerts: s.alerts, sent: store.sent(p.id), today }),
+      ...budgets.alerts({ name: p.name, budgets: budgets.evaluate(p, result), sent: store.sent(p.id), enabled: s.alerts.budgets !== false }),
+    ];
+    for (const a of due) {
       if (Notification.isSupported()) new Notification({ title: a.title, body: a.body, icon: iconImage() }).show();
       store.markSent(p.id, a.key, today);
     }
@@ -313,7 +319,8 @@ function regauge() {
 function updateTrayTooltip() {
   if (!tray) return;
   const s = store.get();
-  const total = s.platforms.filter((p) => p.enabled && latest[p.id]?.result).reduce((a, p) => a + latest[p.id].result.spend, 0);
+  const api = s.platforms.filter((p) => p.enabled && latest[p.id]?.result).reduce((a, p) => a + latest[p.id].result.spend, 0);
+  const total = api + budgets.subscriptionsUSD(s.subscriptions || [], s.currency).total;
   const amount = new Intl.NumberFormat(undefined, { style: 'currency', currency: s.currency.code || 'USD' }).format(total * (Number(s.currency.rate) || 1));
   tray.setToolTip(`Tokentank: ${amount} this month`);
 }
@@ -417,7 +424,7 @@ function registerIpc() {
   ipcMain.handle('settings:save', (_e, next) => {
     const cur = store.get();
     // The UI may only change these fields.
-    const allowed = ['refreshMinutes', 'alwaysOnTop', 'launchAtLogin', 'autoUpdate', 'firstRunDone', 'detail', 'currency', 'opacity', 'collapsed', 'alerts', 'platforms'];
+    const allowed = ['refreshMinutes', 'alwaysOnTop', 'launchAtLogin', 'autoUpdate', 'firstRunDone', 'detail', 'currency', 'opacity', 'collapsed', 'alerts', 'platforms', 'subscriptions'];
     const patch = {};
     for (const k of allowed) if (k in next) patch[k] = next[k];
     store.set({ ...cur, ...patch });
@@ -490,6 +497,34 @@ function registerIpc() {
     return publicSettings();
   });
   ipcMain.handle('usage:get', () => latest);
+  // The last 30 days of daily spend for each service that reports it, for History.
+  ipcMain.handle('history:get', async (_e, days = 30) => {
+    const s = store.get();
+    const end = new Date();
+    const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()) - (Math.min(Math.max(Number(days) || 30, 1), 90) - 1) * 864e5);
+    const out = await Promise.all(s.platforms.filter((p) => p.enabled && !p.options?.manual).map(async (p) => {
+      try {
+        const { result } = await fetchOne(p, { start, end });
+        if (!result.daily || !result.daily.length) return null;
+        return { id: p.id, name: p.name, currency: result.currency || 'USD', daily: result.daily.map(({ date, usd }) => ({ date, usd })), itemDaily: result.itemDaily || {} };
+      } catch (e) {
+        return { id: p.id, name: p.name, error: humanError(e, p) };
+      }
+    }));
+    return { start: ymd(start), end: ymd(end), services: out.filter(Boolean) };
+  });
+  // Save the CSV the window made. Only text, only where the user picks.
+  ipcMain.handle('history:export', async (_e, csv) => {
+    if (typeof csv !== 'string' || csv.length > 5e6) return { ok: false };
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: 'Export spend history',
+      defaultPath: path.join(app.getPath('downloads'), `tokentank-spend-${ymd(new Date())}.csv`),
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+    });
+    if (canceled || !filePath) return { ok: false, canceled: true };
+    fs.writeFileSync(filePath, '\ufeff' + csv, 'utf8'); // BOM so Excel reads it as UTF-8
+    return { ok: true, file: path.basename(filePath) };
+  });
   ipcMain.handle('usage:refresh', () => refresh(true).then(() => latest));
   ipcMain.on('window:height', (_e, h) => applyHeight(h));
   ipcMain.on('window:hide', () => {

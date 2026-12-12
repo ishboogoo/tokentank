@@ -177,17 +177,22 @@ function renderHeader() {
   const anyData = enabled.some((p) => U[p.id]?.result);
   const title = $('.title');
   const actions = $('#actions');
-  if (view === 'settings') {
+  if (view === 'history') {
+    title.replaceChildren(h('div', { class: 'page' }, iconBtn('back', 'Back (Esc)', () => setView('list')), h('span', { class: 'page-title' }, 'History')));
+  } else if (view === 'settings') {
     title.replaceChildren(h('div', { class: 'page' }, iconBtn('back', 'Back (Esc)', () => (detailId ? openDetail(null) : setView('list'))), h('span', { class: 'page-title' }, detailId ? plat(detailId)?.name || 'Settings' : 'Settings')));
   } else if (view === 'setup') {
     const back = wizBack();
     // The step's own title is the loudest thing on a setup screen, so the bar holds only Back.
     title.replaceChildren(h('div', { class: 'page' }, back ? iconBtn('back', 'Back', back) : null));
   } else {
-    const total = enabled.filter((p) => usdOnly(U[p.id]?.result)).reduce((a, p) => a + monthToDate(U[p.id]?.result), 0);
+    const api = enabled.filter((p) => usdOnly(U[p.id]?.result)).reduce((a, p) => a + monthToDate(U[p.id]?.result), 0);
+    const subs = window.Budgets.subscriptionsUSD(S.subscriptions || [], S.currency).total;
+    const total = api + subs;
+    const hasAny = anyData || subs > 0;
     title.replaceChildren(
-      h('span', { class: 'eyebrow' }, 'This month'),
-      h('span', { class: 'total', 'aria-live': 'polite', title: anyData ? `${money(total)} spent this month across all services` : 'Spent this month across all services' }, anyData ? money(total, null, true) : '—')
+      h('span', { class: 'eyebrow' }, subs > 0 ? 'Month + plans' : 'This month'),
+      h('span', { class: 'total', 'aria-live': 'polite', title: hasAny ? (subs > 0 ? `${money(api)} API spend this month plus ${money(subs)} in subscriptions` : `${money(total)} spent this month across all services`) : 'Spent this month across all services' }, hasAny ? money(total, null, true) : '—')
     );
   }
   const btns = [
@@ -320,6 +325,8 @@ function metaLine(p, u) {
         : h('span', { class: exp.daysLeft <= (S.alerts.expiryDays || 7) ? 'warn-text' : '' }, `expires in ${days(exp.daysLeft)}`));
     const second = [`${money(monthToDate(u.result), cur, true)} spent this month`];
     if (g.overage > 0.005) second.push(h('span', { class: 'warn-text' }, ` · ${money(g.overage, cur, true)} beyond credits`));
+    else if (ins.wouldWaste >= Math.max(1, 0.05 * (ins.expiringAmount || 0)) && ins.daysLeft != null && ins.daysLeft <= 14)
+      second.push(h('span', { class: 'warn-text', title: `At your current pace, ${money(ins.wouldWaste, cur)} of “${ins.expiringLabel}” ${ins.expiringMonthly ? 'is lost when it refills' : 'expires unused'}.` }, ` · ${money(ins.wouldWaste, cur, true)} may go unused`));
     return h('div', {}, h('div', { class: 'meta' }, h('span', {}, left), h('span', { class: 'right' }, right)),
       h('div', { class: 'meta meta-2' }, h('span', {}, second)));
   }
@@ -377,6 +384,15 @@ function detail(p, u) {
           h('span', { class: 'sub' }, `not paid from ${(g.grants.find((x) => x.covers && !x.covers.includes('claude_code')) || {}).label || 'plan credits'}`)),
         h('span', { class: 'v' }, money(code, r?.currency))));
     }
+  }
+  // Budgets for one key, project or model.
+  const bl = r ? window.Budgets.evaluate(p, r).filter((b) => b.active) : [];
+  if (bl.length) {
+    out.push(h('div', { class: 'facts grants-list', 'aria-label': 'Budgets' },
+      bl.map((b) => [
+        h('span', { class: 'k' }, b.label, h('span', { class: 'sub' }, `budget ${b.period === 'week' ? 'this week' : 'this month'}`)),
+        h('span', { class: `v ${b.level === 'high' ? 'high-text' : b.level === 'warn' ? 'warn-text' : ''}` }, `${money(b.spent, r.currency)} of ${money(Number(b.amount), r.currency, true)}`),
+      ]).flat()));
   }
   const t = KINDS()[p.type];
   if ((t?.kind === 'spend' || p.options?.manual) && !(g && g.fromApi)) {
@@ -478,6 +494,8 @@ function renderList() {
     );
   } else {
     list.replaceChildren(...enabled.map(row));
+    const subsRow = subscriptionsRow();
+    if (subsRow) list.append(subsRow);
     const up = S.about?.update || {};
     if (up.status === 'ready' || up.status === 'available') {
       list.append(h('div', { class: 'row pending' },
@@ -492,7 +510,8 @@ function renderList() {
   }
   const newest = Math.max(0, ...enabled.map((p) => U[p.id]?.updatedAt || 0));
   $('#foot').replaceChildren(
-    h('span', {}, refreshing ? 'Updating…' : newest ? `Updated ${ago(newest)}` : ''),
+    h('span', {}, refreshing ? 'Updating…' : newest ? `Updated ${ago(newest)}` : '',
+      enabled.length ? h('span', {}, ' · ', h('button', { class: 'link', onclick: () => setView('history') }, 'History')) : null),
     S.demo
       ? h('button', { class: 'link', title: 'Leave the sample data and connect your own services', onclick: () => widget.setPreview(false) }, 'Sample data · Set up mine')
       : h('span', {}, `Every ${S.refreshMinutes} min`)
@@ -595,6 +614,7 @@ function servicesTab() {
       : section('Your services', [h('div', { class: 'cell' }, h('span', { class: 'hint' }, 'None yet.'))]),
     section(null, [h('button', { class: 'cell tap', onclick: () => startWizard('pick', { from: { view: 'settings' } }) }, h('span', { class: 'name' }, 'Add a service…'), h('span', { class: 'chev' }, icon('chev')))],
       'Gemini, Groq, Perplexity, Mistral, Cohere and Muse don’t offer a usage API for a simple key yet. Add them as “Other” and type the numbers in.'),
+    subscriptionsSection(),
   ];
 }
 
@@ -743,6 +763,7 @@ function platformDetail(p) {
     section('Connection', connectionRows(p, t)),
     ...gaugeSections(p, t),
     showSection(p),
+    budgetSection(p),
     section(null, [h('button', { class: 'cell tap', onclick: async () => { S = await widget.removePlatform(p.id); detailId = null; renderSettings(); } }, h('span', { class: 'name high-text' }, 'Remove service'))]),
   ];
 }
@@ -754,7 +775,10 @@ function alertsTab() {
     section('Expiring credits', [
       cell('Before credits expire', sw(a.expiry, (v) => { a.expiry = v; save(); })),
       cell('Days before', num(a.expiryDays, (v) => { a.expiryDays = v || 7; save(); })),
-    ]),
+      cell('Credit that would go unused', sw(a.waste !== false, (v) => { a.waste = v; save(); })),
+    ], 'Unused credit: when, at your current pace, some of a credit would expire or be lost at its monthly refill. Within two weeks of the date, every few days at most.'),
+    section('Budgets', [cell('At 80% and 100% of a budget', sw(a.budgets !== false, (v) => { a.budgets = v; save(); }))],
+      'Set budgets for a key, project or model in Settings › Services.'),
     section('Spending spikes', [
       cell('When spend per hour jumps', sw(a.spikes, (v) => { a.spikes = v; save(); })),
       cell('Times your usual rate', num(a.spikeFactor, (v) => { a.spikeFactor = v || 3; save(); })),
@@ -815,6 +839,196 @@ function renderSettings() {
   const scroll = el.scrollTop;
   el.replaceChildren(...[tabs, h('div', { role: 'tabpanel' }, body)].filter(Boolean));
   el.scrollTop = scroll;
+  renderHeader();
+  fit();
+}
+
+// ---------- subscriptions ----------
+// Flat monthly plans (Claude Max, ChatGPT Plus and so on), counted in the total.
+function subCurrencies() {
+  return [...new Set(['USD', S.currency.code || 'USD'])];
+}
+function subscriptionsRow() {
+  const subs = (S.subscriptions || []).filter((x) => Number(x.amount) > 0);
+  if (!subs.length) return null;
+  const { total, skipped } = window.Budgets.subscriptionsUSD(subs, S.currency);
+  return h('button', { class: 'row subs', onclick: () => { tab = 'platforms'; detailId = null; setView('settings'); requestAnimationFrame(() => document.getElementById('subs-section')?.scrollIntoView({ block: 'start' })); } },
+    h('span', { class: 'subs-text' },
+      h('span', { class: 'name' }, 'Subscriptions'),
+      h('span', { class: 'sub' }, subs.map((x) => x.name || 'Plan').join(', ') + (skipped ? ` · ${skipped} not counted (other currency)` : ''))),
+    h('span', { class: 'amount' }, money(total, null, true), h('span', { class: 'unit' }, ' a month')));
+}
+function subscriptionsSection() {
+  S.subscriptions = S.subscriptions || [];
+  const rows = S.subscriptions.map((x, i) => h('div', { class: 'grant', role: 'group', 'aria-label': x.name || `Subscription ${i + 1}` },
+    h('div', { class: 'gl' },
+      h('input', { type: 'text', value: x.name || '', placeholder: 'e.g. Claude Max', 'aria-label': 'Subscription name', oninput: (e) => { x.name = e.target.value.slice(0, 40); save(); }, onchange: () => renderHeader() }),
+      iconBtn('close', `Remove ${x.name || 'subscription'}`, () => { S.subscriptions.splice(i, 1); save(); renderSettings(); })),
+    h('span', { class: 'lbl' }, 'Each month'),
+    h('div', { class: 'money-in' },
+      num(x.amount, (v) => { x.amount = v; save(); }, { 'aria-label': 'Monthly price' }),
+      h('select', { 'aria-label': 'Currency', onchange: (e) => { x.currency = e.target.value; save(); } },
+        subCurrencies().map((c) => h('option', { value: c, selected: (x.currency || 'USD') === c ? 'selected' : null }, c))))));
+  rows.push(h('button', { class: 'cell tap', onclick: () => { S.subscriptions.push({ name: '', amount: null, currency: S.currency.code || 'USD' }); save(); renderSettings(); requestAnimationFrame(() => { const all = $('#settings').querySelectorAll('#subs-section .grant input[type="text"]'); all[all.length - 1]?.focus(); }); } },
+    h('span', { class: 'name' }, h('span', { class: 'link' }, 'Add subscription'))));
+  const sec = section('Subscriptions', rows, `Flat monthly plans, such as Claude Max, ChatGPT Plus or SuperGrok. Type what you pay; the full amount counts in this month’s total.${S.currency.code !== 'USD' ? ` Amounts in ${S.currency.code} use the rate in General.` : ''}`);
+  sec.id = 'subs-section';
+  return sec;
+}
+
+// ---------- budgets ----------
+const SPLIT_NAMES = { model: 'model', project: 'project', key: 'API key' };
+function budgetSection(p) {
+  const t = S.types[p.type] || {};
+  if (t.kind !== 'spend' || p.options?.manual) return null;
+  p.budgets = p.budgets || [];
+  const by = p.options.breakdown || 'model';
+  const labels = (U[p.id]?.result?.items || []).map((x) => x.label);
+  const rows = p.budgets.map((b, i) => {
+    const mine = (b.by || 'model') === by;
+    const choices = [...new Set([...(b.label ? [b.label] : []), ...labels])];
+    return h('div', { class: 'grant', role: 'group', 'aria-label': `Budget for ${b.label || 'an item'}` },
+      h('div', { class: 'gl' },
+        mine
+          ? h('select', { 'aria-label': `Which ${SPLIT_NAMES[by]}`, onchange: (e) => { b.label = e.target.value; save(); } },
+              [h('option', { value: '', disabled: 'disabled', selected: b.label ? null : 'selected' }, `Choose a ${SPLIT_NAMES[by]}`),
+               ...choices.map((l) => h('option', { value: l, selected: b.label === l ? 'selected' : null }, l))])
+          : h('span', { class: 'name' }, b.label || 'Budget'),
+        iconBtn('close', `Remove budget for ${b.label || 'this item'}`, () => { p.budgets.splice(i, 1); save(); renderSettings(); })),
+      ...(mine
+        ? [h('span', { class: 'lbl' }, 'Budget (USD)'), num(b.amount, (v) => { b.amount = v; save(); }, { 'aria-label': 'Budget in US dollars' }),
+           h('div', { class: 'span-all' }, seg([['week', 'Per week'], ['month', 'Per month']], b.period || 'week', (v) => { b.period = v; save(); renderSettings(); }, 'Budget period', false))]
+        : [h('span', { class: 'hint span-all' }, `Works when Split by is set to ${SPLIT_NAMES[b.by || 'model']}.`)]));
+  });
+  rows.push(h('button', { class: 'cell tap', disabled: labels.length ? null : true, onclick: () => { p.budgets.push({ by, label: labels[0] || '', amount: null, period: 'week' }); save(); renderSettings(); } },
+    h('span', { class: 'name' }, h('span', { class: 'link' }, `Add a budget for a ${SPLIT_NAMES[by]}`))));
+  return section('Budgets', rows, labels.length
+    ? `A weekly or monthly budget for one ${SPLIT_NAMES[by]}, with an alert at 80% and 100%. Change Split by above to budget a different kind of item${p.type === 'anthropic' ? ' (Claude Code has its own workspace, under Project)' : ''}. Weeks start on Monday (UTC).`
+    : 'Budgets can be set once Tokentank has numbers for this service.');
+}
+
+// ---------- history ----------
+let hist = { at: 0, data: null, loading: false, error: null, days: 30 };
+async function loadHistory(force = false) {
+  if (hist.loading || (!force && hist.data && Date.now() - hist.at < 10 * 60000)) return;
+  hist.loading = true;
+  hist.error = null;
+  if (view === 'history') renderHistory();
+  try {
+    hist.data = await widget.getHistory(hist.days);
+    hist.at = Date.now();
+  } catch (e) {
+    hist.error = 'Couldn’t load the history. Try again in a minute.';
+  }
+  hist.loading = false;
+  if (view === 'history') renderHistory();
+}
+function historyDays(data) {
+  const days = [];
+  const start = new Date(data.start + 'T00:00:00Z').getTime();
+  const end = new Date(data.end + 'T00:00:00Z').getTime();
+  for (let t = start; t <= end; t += 864e5) days.push(new Date(t).toISOString().slice(0, 10));
+  const usd = (svc) => (!svc.currency || svc.currency === 'USD');
+  return days.map((date) => {
+    const parts = data.services.filter((x) => x.daily && usd(x)).map((x) => ({ id: x.id, usd: (x.daily.find((d) => d.date === date) || {}).usd || 0 }));
+    return { date, parts, usd: parts.reduce((a, b) => a + b.usd, 0) };
+  });
+}
+function historyChart(rows, colorOf) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const W = 268, H = 96, n = rows.length;
+  const max = Math.max(...rows.map((d) => d.usd), 0.0001);
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'hist-chart');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', `Daily spend for the last ${n} days, peak ${money(max)}`);
+  const w = W / n;
+  rows.forEach((d, i) => {
+    let y = H - 1;
+    for (const part of d.parts) {
+      if (!part.usd) continue;
+      const hgt = Math.max(0.5, (part.usd / max) * (H - 4));
+      const r = document.createElementNS(ns, 'rect');
+      r.setAttribute('x', String(i * w + 1));
+      r.setAttribute('y', String(y - hgt));
+      r.setAttribute('width', String(Math.max(1, w - 2)));
+      r.setAttribute('height', String(hgt));
+      r.style.fill = colorOf(part.id);
+      y -= hgt;
+      svg.append(r);
+    }
+    const hit = document.createElementNS(ns, 'rect');
+    hit.setAttribute('x', String(i * w)); hit.setAttribute('y', '0'); hit.setAttribute('width', String(w)); hit.setAttribute('height', String(H));
+    hit.setAttribute('fill', 'transparent');
+    const tt = document.createElementNS(ns, 'title');
+    tt.textContent = `${d.date}: ${money(d.usd)}`;
+    hit.append(tt);
+    svg.append(hit);
+  });
+  const base = document.createElementNS(ns, 'line');
+  base.setAttribute('stroke', 'var(--separator)');
+  base.setAttribute('x1', '0'); base.setAttribute('x2', String(W)); base.setAttribute('y1', String(H - 0.5)); base.setAttribute('y2', String(H - 0.5));
+  svg.append(base);
+  return svg;
+}
+function csvCell(v) {
+  const s = String(v ?? '');
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+function historyCsv(data) {
+  const lines = [['date', 'service', 'item', 'amount', 'currency'].join(',')];
+  const rows = [];
+  for (const svc of data.services) {
+    if (!svc.daily) continue;
+    const items = Object.entries(svc.itemDaily || {});
+    if (items.length) {
+      for (const [item, days] of items) for (const [date, usd] of Object.entries(days)) rows.push([date, svc.name, item, usd, svc.currency || 'USD']);
+    } else {
+      for (const d of svc.daily) rows.push([d.date, svc.name, 'All', d.usd, svc.currency || 'USD']);
+    }
+  }
+  rows.sort((a, b) => (a[0] === b[0] ? (a[1] === b[1] ? String(a[2]).localeCompare(String(b[2])) : a[1].localeCompare(b[1])) : a[0] < b[0] ? -1 : 1));
+  for (const r of rows) lines.push(r.map((v, i) => (i === 3 ? Number(v).toFixed(6).replace(/0+$/, '').replace(/\.$/, '') : csvCell(v))).join(','));
+  return lines.join('\r\n') + '\r\n';
+}
+function renderHistory() {
+  const el = $('#history');
+  loadHistory();
+  const d = hist.data;
+  const body = [];
+  if (!d) {
+    body.push(h('div', { class: 'empty' }, h('span', {}, hist.error || 'Loading the last 30 days…')));
+  } else {
+    const rows = historyDays(d);
+    const total = rows.reduce((a, r) => a + r.usd, 0);
+    const per = d.services.filter((x) => x.daily && (!x.currency || x.currency === 'USD'))
+      .map((x) => ({ id: x.id, name: x.name, usd: x.daily.reduce((a, r) => a + r.usd, 0) }))
+      .sort((a, b) => b.usd - a.usd);
+    const fmt = (s) => new Date(s + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const colorOf = (id) => `var(--s${(Math.max(0, per.findIndex((x) => x.id === id)) % 5) + 1})`;
+    body.push(
+      h('div', { class: 'hist-head' },
+        h('span', { class: 'eyebrow' }, `${fmt(d.start)} – ${fmt(d.end)}`),
+        h('span', { class: 'hist-total' }, money(total, null, true)),
+        h('span', { class: 'hint' }, `API spend over ${rows.length} days · ${money(total / rows.length)} a day on average`)),
+      historyChart(rows, colorOf),
+      h('div', { class: 'facts hist-list' }, per.map((x) => [
+        h('span', { class: 'k' }, h('span', { class: 'dot', style: null }), x.name),
+        h('span', { class: 'v' }, money(x.usd)),
+      ]).flat()),
+      ...d.services.filter((x) => x.error).map((x) => h('p', { class: 'hint warn-text' }, `${x.name}: ${x.error}`)),
+      h('div', { class: 'setup-actions' },
+        h('button', { class: 'btn primary', onclick: async (e) => {
+          const r = await widget.exportCsv(historyCsv(d));
+          if (r && r.ok) showSaved(`Saved ${r.file}`);
+        } }, 'Export CSV'),
+        h('button', { class: 'link center', disabled: hist.loading ? true : null, onclick: () => loadHistory(true) }, hist.loading ? 'Updating…' : 'Refresh')),
+      h('p', { class: 'hint' }, 'One row per day, service and item, in each service’s own currency. Services you type numbers into, and balance-only services, don’t report daily spend, so they aren’t included. Recent days can still change as vendors finish their numbers.'));
+    // Colour dots match the chart.
+    requestAnimationFrame(() => el.querySelectorAll('.hist-list .dot').forEach((dot, i) => { dot.style.background = colorOf(per[i].id); }));
+  }
+  el.replaceChildren(...body);
   renderHeader();
   fit();
 }
@@ -1500,7 +1714,7 @@ function renderSetup() {
 // short shows up as scroll, not as a smaller card), plus the card's margin.
 function naturalHeight() {
   const app = document.getElementById('app');
-  const panel = [$('#list'), $('#settings'), $('#setup')].find((el) => el && !el.hidden);
+  const panel = [$('#list'), $('#settings'), $('#setup'), $('#history')].find((el) => el && !el.hidden);
   const extra = panel ? Math.max(0, panel.scrollHeight - panel.clientHeight) : 0;
   return Math.ceil(app.getBoundingClientRect().height + extra + 12);
 }
@@ -1519,7 +1733,7 @@ function fit() {
 // (the card stops growing at the window's height, so its own size can stay put).
 const sizeWatch = new ResizeObserver(() => fit());
 sizeWatch.observe(document.getElementById('app'));
-for (const id of ['list', 'settings', 'setup']) {
+for (const id of ['list', 'settings', 'setup', 'history']) {
   const panel = document.getElementById(id);
   const watchKids = () => { for (const el of panel.children) sizeWatch.observe(el); };
   watchKids();
@@ -1531,12 +1745,15 @@ function render() {
   renderHeader();
   const settingsOn = view === 'settings';
   const setupOn = view === 'setup';
+  const historyOn = view === 'history';
   $('#settings').hidden = !settingsOn;
   $('#setup').hidden = !setupOn;
-  $('#list').hidden = settingsOn || setupOn;
-  $('#foot').hidden = settingsOn || setupOn;
+  $('#history').hidden = !historyOn;
+  $('#list').hidden = settingsOn || setupOn || historyOn;
+  $('#foot').hidden = settingsOn || setupOn || historyOn;
   if (settingsOn) renderSettings();
   else if (setupOn) renderSetup();
+  else if (historyOn) renderHistory();
   else renderList();
 }
 
@@ -1544,7 +1761,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (view === 'setup') { const back = wizBack(); if (back) back(); return; }
   if (view === 'settings' && detailId) openDetail(null);
-  else if (view === 'settings') setView('list');
+  else if (view === 'settings' || view === 'history') setView('list');
 });
 
 // ---------- start ----------
