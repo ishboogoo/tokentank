@@ -25,7 +25,7 @@ const FAKE_VENDORS = process.env.TOKENTANK_FAKE_VENDORS === '1' && !app.isPackag
 // Only these vendor pages may be opened from the widget ("Where do I get this key?").
 const SAFE_LINKS = new Set(
   Object.values(TYPES)
-    .flatMap((t) => [t.keyUrl, t.teamUrl, t.billingUrl])
+    .flatMap((t) => [t.keyUrl, t.teamUrl, t.billingUrl, t.guideUrl])
     .concat([REPO_URL, RELEASES_URL, `${RELEASES_URL}/latest`, `${REPO_URL}/issues`])
     .filter(Boolean)
 );
@@ -201,6 +201,8 @@ function publicSettings() {
           manualFirst: !!t.manualFirst,
           keyLinkLabel: t.keyLinkLabel || null,
           billingLabel: t.billingLabel || null,
+          guideUrl: t.guideUrl || null,
+          guideLabel: t.guideLabel || null,
           extraField: t.extraField || null,
           guide: GUIDES[k] || [],
           hasBalanceApi: !!t.hasBalanceApi,

@@ -45,8 +45,13 @@ const TYPES = {
     keyHint: '',
     // xAI's docs say Settings > Management Keys, but in December 2026 many accounts
     // don't show that page, so setup offers typing the numbers in first.
-    keyUrl: 'https://docs.grok.com/developers/management-api-guide',
-    keyLinkLabel: 'Open xAI’s management key guide',
+    // xAI's guide: management keys are made in the Grok Console under
+    // Settings > Management Keys. (The guide also shows the API's base address,
+    // management-api.x.ai, which isn't a web page and answers 404 in a browser.)
+    keyUrl: 'https://console.x.ai',
+    keyLinkLabel: 'Open the xAI console',
+    guideUrl: 'https://docs.grok.com/developers/management-api-guide',
+    guideLabel: 'Read xAI’s guide',
     // Credit balance and usage (xAI docs, "Billing").
     billingUrl: 'https://console.x.ai/team/default/billing',
     billingLabel: 'Open xAI Usage & Billing',
@@ -138,8 +143,8 @@ const GUIDES = {
     'Copy the key (it starts with sk-admin-). It is shown only once. This is not a normal API key.',
   ],
   xai: [
-    'xAI\'s guide says to open Settings > Management Keys in the console and click "Create management key". This is not a normal API key.',
-    'Many accounts don\'t show that page yet. If yours doesn\'t, go back and type your numbers in instead.',
+    'In the xAI console, open Settings > Management Keys and click "Create management key". This is not a normal API key.',
+    'That page may only appear for some accounts or roles. If you don\'t see it, go back and type your numbers in instead.',
     'Copy the key and paste it below. Tokentank finds your Team ID from the key.',
   ],
   openrouter: [

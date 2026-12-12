@@ -93,7 +93,7 @@ The setup screen walks you through each one. In short:
 
 - **Claude:** [Admin keys](https://platform.claude.com/keys/admin-keys) › Create admin key. Needs the admin role in a Console organization.
 - **OpenAI:** [Admin keys](https://platform.openai.com/settings/organization/admin-keys) › Create new admin key. Organization owners only.
-- **Grok:** xAI's [guide](https://docs.grok.com/developers/management-api-guide) says Settings › Management Keys › Create management key, but many accounts don't show that page yet. Setup lets you type in the numbers from [Usage & Billing](https://console.x.ai/team/default/billing) instead.
+- **Grok:** in the [xAI console](https://console.x.ai), Settings › Management Keys › Create management key, as [xAI's guide](https://docs.grok.com/developers/management-api-guide) says. That page may only appear for some accounts or roles. (The guide's `management-api.x.ai` is the API's address, not a web page, so it shows 404 in a browser.) Setup lets you type in the numbers from [Usage & Billing](https://console.x.ai/team/default/billing) instead.
 - **OpenRouter:** [Management keys](https://openrouter.ai/settings/management-keys) › Create New Key (Read only, if offered).
 - **DeepSeek:** [API keys](https://platform.deepseek.com/api_keys). **Kimi:** [API keys](https://platform.kimi.ai/console/api-keys). **ElevenLabs:** [API keys](https://elevenlabs.io/app/developers/api-keys).
 - **Together AI:** [Organization API keys](https://api.together.ai/settings/organization/~current/api-keys) (admins only; a project key won't work). **Fireworks:** [API keys](https://app.fireworks.ai/settings/users/api-keys), plus your account ID.
