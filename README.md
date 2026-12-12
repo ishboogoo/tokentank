@@ -40,6 +40,7 @@ Tokentank puts every balance in one small window that stays on screen. It fills 
 - **Alerts** as system notifications: near a limit, low credit, credits expiring or going unused, budgets, spikes.
 - **Small and out of the way**: always on top or not, collapse to one line, hide to the tray. Follows light and dark mode.
 - **Guided setup**: tick your services, then connect them one at a time: a few short steps, a button to the key page, paste, Connect. Pasting the wrong kind of key is caught straight away. Not ready for keys? Try it with sample data first.
+- **English and Japanese** (日本語): follows your computer's language, or pick one in Settings › General.
 - **Accessible**: keyboard focus, screen-reader labels, WCAG AA text contrast, reduced motion respected.
 
 ## Supported services
@@ -147,7 +148,7 @@ Want another service? See [CONTRIBUTING.md](CONTRIBUTING.md) › Add a new platf
 - **Credit splits for OpenAI** like Claude's, once its cost data allows it ([#14](https://github.com/ishboogoo/tokentank/issues/14)).
 - **macOS menu-bar build**, signed and notarized.
 - **More services** as they publish usage or balance APIs: Mistral, Groq, Perplexity, Gemini, Cohere.
-- **Interface languages**, starting with Japanese.
+- **More interface languages** after English and Japanese. See [docs/i18n.md](docs/i18n.md) to add one.
 - **Budgets across services**: one monthly cap for everything.
 
 Ideas and votes are welcome in [Discussions](https://github.com/ishboogoo/tokentank/discussions). Issues marked [good first issue](https://github.com/ishboogoo/tokentank/labels/good%20first%20issue) are a friendly place to start.

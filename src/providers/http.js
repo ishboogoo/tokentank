@@ -18,7 +18,7 @@ function friendly(status, body) {
   if (status === 404) return 'Endpoint not found for this key.' + tail;
   if (status === 429) return 'Rate limited by the vendor. Will retry on next refresh.';
   if (status >= 500) return 'Vendor API is having trouble right now.';
-  return `Request failed (${status})` + tail;
+  return require('../i18n').T('Request failed ({status})', { status }) + tail;
 }
 
 async function requestJSON(fetchImpl, url, { method = 'GET', headers = {}, body, timeoutMs = 20000 } = {}) {

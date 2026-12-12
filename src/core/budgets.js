@@ -7,9 +7,10 @@
 // It applies while the service is split by the same thing (`options.breakdown`).
 // A subscription: { name, amount, currency }
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.Budgets = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('../i18n'));
+  else root.Budgets = factory(root.I18n);
+})(typeof self !== 'undefined' ? self : this, function (I18n) {
+  const T = (s, v) => I18n.T(s, v);
   const ymd = (d) => d.toISOString().slice(0, 10);
 
   /** First day of the budget period containing `now` (weeks start on Monday, UTC). */
@@ -61,8 +62,10 @@
       if (sent[key]) continue;
       out.push({
         key,
-        title: step === 100 ? `${name}: ${b.label} is over budget` : `${name}: ${b.label} at 80% of budget`,
-        body: `${dollars(b.spent)} of ${dollars(Number(b.amount))} ${b.period === 'week' ? 'this week' : 'this month'}.`,
+        title: step === 100 ? T('{name}: {item} is over budget', { name, item: b.label }) : T('{name}: {item} at 80% of budget', { name, item: b.label }),
+        body: b.period === 'week'
+          ? T('{spent} of {budget} this week.', { spent: dollars(b.spent), budget: dollars(Number(b.amount)) })
+          : T('{spent} of {budget} this month.', { spent: dollars(b.spent), budget: dollars(Number(b.amount)) }),
       });
     }
     return out;

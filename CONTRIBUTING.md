@@ -49,6 +49,10 @@ Copy the shape of a small one first: `balances.js` (one GET, one number) or `spe
 
 Look for the [good first issue](https://github.com/ishboogoo/tokentank/labels/good%20first%20issue) and [help wanted](https://github.com/ishboogoo/tokentank/labels/help%20wanted) labels. Comment on an issue before you start so two people don't do the same work.
 
+## Translations
+
+Interface text is written in English in the code, wrapped in `T('…')` (or `N('…')` where a string is only defined, not shown). Each language is a table from those English strings to its own: `src/i18n/ja.js` for Japanese. `npm test` fails if a string has no translation, if `{placeholders}` don't match, or if a table has strings the code no longer uses. [docs/i18n.md](docs/i18n.md) lists the Japanese terms and where they come from.
+
 ## Pull requests
 
 - One change per PR. Describe what a user would notice, before and after.

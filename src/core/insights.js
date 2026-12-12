@@ -9,6 +9,8 @@
 // So the burn rate reflects "the last few hours as the vendor reports them",
 // not the last minute.
 
+const { T, locale } = require('../i18n');
+
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
@@ -123,19 +125,19 @@ function pendingAlerts({ name, gaugeInfo, insights, alerts = {}, sent = {}, toda
     out.push({ key, title, body });
   };
   if (alerts.limits !== false && gaugeInfo && gaugeInfo.fraction != null) {
-    if (gaugeInfo.kind === 'spend' && gaugeInfo.fraction >= 0.9) once('limit90', `${name}: 90% of your limit`, 'Spending is close to the monthly limit you set.');
-    else if (gaugeInfo.kind === 'spend' && gaugeInfo.fraction >= 0.75) once('limit75', `${name}: 75% of your limit`, 'Spending has passed three quarters of your monthly limit.');
+    if (gaugeInfo.kind === 'spend' && gaugeInfo.fraction >= 0.9) once('limit90', T('{name}: 90% of your limit', { name }), T('Spending is close to the monthly limit you set.'));
+    else if (gaugeInfo.kind === 'spend' && gaugeInfo.fraction >= 0.75) once('limit75', T('{name}: 75% of your limit', { name }), T('Spending has passed three quarters of your monthly limit.'));
     const draining = gaugeInfo.kind === 'credits' || gaugeInfo.kind === 'quota';
-    if (draining && gaugeInfo.fraction <= 0.1) once('credit10', `${name}: credits almost gone`, 'Less than 10% of your credits are left.');
-    else if (draining && gaugeInfo.fraction <= 0.25) once('credit25', `${name}: credits running low`, 'A quarter of your credits are left.');
+    if (draining && gaugeInfo.fraction <= 0.1) once('credit10', T('{name}: credits almost gone', { name }), T('Less than 10% of your credits are left.'));
+    else if (draining && gaugeInfo.fraction <= 0.25) once('credit25', T('{name}: credits running low', { name }), T('A quarter of your credits are left.'));
   }
   if (alerts.spikes !== false && insights && insights.spike) {
-    once('spike', `${name}: spending spike`, 'Spend per hour is well above your usual pace. Check for a runaway script or agent.');
+    once('spike', T('{name}: spending spike', { name }), T('Spend per hour is well above your usual pace. Check for a runaway script or agent.'));
   }
   const warnDays = Number(alerts.expiryDays) > 0 ? Number(alerts.expiryDays) : 7;
   if (alerts.expiry !== false && insights && insights.daysLeft != null && insights.daysLeft <= warnDays && insights.expiringAmount > 0) {
     const d = Math.ceil(insights.daysLeft);
-    once('expiry', `${name}: credits expire in ${d} day${d === 1 ? '' : 's'}`, `"${insights.expiringLabel}" still has credit left. Use it before it expires.`);
+    once('expiry', d === 1 ? T('{name}: credits expire in 1 day', { name }) : T('{name}: credits expire in {n} days', { name, n: d }), T('"{credit}" still has credit left. Use it before it expires.', { credit: insights.expiringLabel }));
   }
   // Use it or lose it: at the current pace, part of a credit expires unused.
   // Only within two weeks of the date, for at least $1 or 5% of what's left,
@@ -148,8 +150,10 @@ function pendingAlerts({ name, gaugeInfo, insights, alerts = {}, sent = {}, toda
       const when = insights.expiringOn ? formatDay(insights.expiringMonthly ? nextDay(insights.expiringOn) : insights.expiringOn) : null;
       out.push({
         key: 'waste',
-        title: `${name}: $${waste.toFixed(2)} of credit may go unused`,
-        body: `At your current pace, $${waste.toFixed(2)} of "${insights.expiringLabel}" ${insights.expiringMonthly ? 'is lost when it refills' : 'expires unused'}${when ? ` on ${when}` : ''}.`,
+        title: T('{name}: {amount} of credit may go unused', { name, amount: `$${waste.toFixed(2)}` }),
+        body: (insights.expiringMonthly
+          ? (when ? T('At your current pace, {amount} of "{credit}" is lost when it refills on {date}.', { amount: `$${waste.toFixed(2)}`, credit: insights.expiringLabel, date: when }) : T('At your current pace, {amount} of "{credit}" is lost when it refills.', { amount: `$${waste.toFixed(2)}`, credit: insights.expiringLabel }))
+          : (when ? T('At your current pace, {amount} of "{credit}" expires unused on {date}.', { amount: `$${waste.toFixed(2)}`, credit: insights.expiringLabel, date: when }) : T('At your current pace, {amount} of "{credit}" expires unused.', { amount: `$${waste.toFixed(2)}`, credit: insights.expiringLabel }))),
       });
     }
   }
@@ -160,7 +164,7 @@ function nextDay(s) {
 }
 function formatDay(s) {
   const d = new Date(s + 'T12:00:00Z');
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return d.toLocaleDateString(locale(), { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
 module.exports = { forecastMonth, baselinePerHour, burnPerHour, dailyPace, daysUntil, computeInsights, pendingAlerts, daysInMonthUTC };

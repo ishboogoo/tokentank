@@ -10,6 +10,16 @@ const { computeGauge } = require('./core/gauge');
 const { computeInsights, pendingAlerts } = require('./core/insights');
 const budgets = require('./core/budgets');
 const { fitHeight } = require('./core/windowfit');
+const I18n = require('./i18n');
+const { T } = I18n;
+
+// The language the computer is set to, for the 'auto' interface language.
+function systemLocale() {
+  try { return (app.getPreferredSystemLanguages && app.getPreferredSystemLanguages()[0]) || app.getLocale(); } catch { return 'en'; }
+}
+function applyLanguage() {
+  I18n.setLanguage(store.get().language, systemLocale());
+}
 
 const DEMO = process.argv.includes('--demo') || process.env.TOKENTANK_DEMO === '1';
 // Set when the user leaves the sample-data preview, so setup opens at "pick your services".
@@ -139,26 +149,26 @@ function showWindow() {
 
 function updateMenuItem() {
   const u = updateState;
-  if (u.status === 'ready') return { label: `Restart to update to ${u.version}`, click: installUpdate };
-  if (u.status === 'available') return { label: `Download version ${u.version}…`, click: () => shell.openExternal(`${RELEASES_URL}/latest`) };
-  if (u.status === 'downloading') return { label: `Downloading version ${u.version}…`, enabled: false };
-  return { label: 'Check for updates…', click: () => { showAbout(); checkForUpdates(true); } };
+  if (u.status === 'ready') return { label: T('Restart to update to {version}', { version: u.version }), click: installUpdate };
+  if (u.status === 'available') return { label: T('Download version {version}…', { version: u.version }), click: () => shell.openExternal(`${RELEASES_URL}/latest`) };
+  if (u.status === 'downloading') return { label: T('Downloading version {version}…', { version: u.version }), enabled: false };
+  return { label: T('Check for updates…'), click: () => { showAbout(); checkForUpdates(true); } };
 }
 function buildTrayMenu() {
   if (!tray) return;
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Show Tokentank', click: showWindow },
-    { label: 'Settings…', click: () => { showWindow(); send('navigate', 'settings'); } },
-    { label: 'Refresh now', click: () => refresh(true) },
+    { label: T('Show Tokentank'), click: showWindow },
+    { label: T('Settings…'), click: () => { showWindow(); send('navigate', 'settings'); } },
+    { label: T('Refresh now'), click: () => refresh(true) },
     updateMenuItem(),
     {
-      label: 'Always on top',
+      label: T('Always on top'),
       type: 'checkbox',
       checked: store.get().alwaysOnTop,
       click: (item) => setOnTop(item.checked),
     },
     { type: 'separator' },
-    { label: 'Quit Tokentank', click: () => app.quit() },
+    { label: T('Quit Tokentank'), click: () => app.quit() },
   ]));
 }
 function showAbout() {
@@ -185,6 +195,7 @@ function publicSettings() {
     demo: DEMO,
     startStep: START_STEP,
     os: process.platform,
+    systemLocale: systemLocale(),
     about: { version: app.getVersion(), repoUrl: REPO_URL, releasesUrl: RELEASES_URL, canAutoUpdate: canAutoUpdate(), update: updateState },
     secureStorage: keys.available(),
     keys: Object.fromEntries(s.platforms.map((p) => [p.id, keys.has(p.id)])),
@@ -192,23 +203,23 @@ function publicSettings() {
       Object.entries(TYPES).map(([k, t]) => [
         k,
         {
-          label: t.label,
-          name: t.name,
+          label: T(t.label),
+          name: T(t.name),
           kind: t.kind,
-          keyLabel: t.keyLabel,
-          keyHint: t.keyHint,
+          keyLabel: t.keyLabel ? T(t.keyLabel) : t.keyLabel,
+          keyHint: t.keyHint ? T(t.keyHint) : t.keyHint,
           keyUrl: t.keyUrl,
           teamUrl: t.teamUrl || null,
           billingUrl: t.billingUrl || null,
           manualFirst: !!t.manualFirst,
-          keyLinkLabel: t.keyLinkLabel || null,
-          billingLabel: t.billingLabel || null,
+          keyLinkLabel: t.keyLinkLabel ? T(t.keyLinkLabel) : null,
+          billingLabel: t.billingLabel ? T(t.billingLabel) : null,
           usageUrl: t.usageUrl || null,
-          usageLabel: t.usageLabel || null,
+          usageLabel: t.usageLabel ? T(t.usageLabel) : null,
           guideUrl: t.guideUrl || null,
-          guideLabel: t.guideLabel || null,
-          extraField: t.extraField || null,
-          guide: GUIDES[k] || [],
+          guideLabel: t.guideLabel ? T(t.guideLabel) : null,
+          extraField: t.extraField ? { ...t.extraField, label: T(t.extraField.label), placeholder: T(t.extraField.placeholder || '') } : null,
+          guide: (GUIDES[k] || []).map((g) => T(g)),
           hasBalanceApi: !!t.hasBalanceApi,
         },
       ])
@@ -220,18 +231,17 @@ function publicSettings() {
 function humanError(e, p) {
   const t = TYPES[p.type] || {};
   const name = t.name || p.name;
-  const key = t.keyLabel || 'key';
-  const an = /^[aeiou]/i.test(key) ? 'an' : 'a';
+  const key = t.keyLabel ? T(t.keyLabel) : T('key');
   const st = e && e.status;
-  if (st === 401) return key === 'API key'
-    ? `${name} didn’t accept this key. Check you copied all of it, then try again.`
-    : `${name} didn’t accept this key. Check you copied all of it, and that it’s ${an} ${key}, not a normal API key.`;
-  if (st === 403) return `This key can’t read billing. Create the ${key} from an owner or admin account on ${name}.`;
-  if (st === 404) return `${name} didn’t recognise this account. Check the key, and the Team or Account ID if there is one.`;
-  if (st === 429) return `${name} asked us to slow down. Tokentank will try again at the next refresh.`;
-  if (st >= 500) return `${name} is having trouble right now. Tokentank will try again at the next refresh.`;
-  if (st === 0) return /Timed out/.test(e.message) ? `${name} took too long to answer. Check your internet connection and try again.` : `Couldn’t reach ${name}. Check your internet connection and try again.`;
-  return (e && e.message) || 'Something went wrong. Try again in a minute.';
+  if (st === 401) return t.keyLabel === 'API key'
+    ? T('{name} didn’t accept this key. Check you copied all of it, then try again.', { name })
+    : T('{name} didn’t accept this key. Check you copied all of it, and that it’s the {key}, not a normal API key.', { name, key });
+  if (st === 403) return T('This key can’t read billing. Create the {key} from an owner or admin account on {name}.', { name, key });
+  if (st === 404) return T('{name} didn’t recognise this account. Check the key, and the Team or Account ID if there is one.', { name });
+  if (st === 429) return T('{name} asked us to slow down. Tokentank will try again at the next refresh.', { name });
+  if (st >= 500) return T('{name} is having trouble right now. Tokentank will try again at the next refresh.', { name });
+  if (st === 0) return /Timed out/.test(e.message) ? T('{name} took too long to answer. Check your internet connection and try again.', { name }) : T('Couldn’t reach {name}. Check your internet connection and try again.', { name });
+  return (e && e.message) || T('Something went wrong. Try again in a minute.');
 }
 
 function send(channel, payload) {
@@ -321,8 +331,8 @@ function updateTrayTooltip() {
   const s = store.get();
   const api = s.platforms.filter((p) => p.enabled && latest[p.id]?.result).reduce((a, p) => a + latest[p.id].result.spend, 0);
   const total = api + budgets.subscriptionsUSD(s.subscriptions || [], s.currency).total;
-  const amount = new Intl.NumberFormat(undefined, { style: 'currency', currency: s.currency.code || 'USD' }).format(total * (Number(s.currency.rate) || 1));
-  tray.setToolTip(`Tokentank: ${amount} this month`);
+  const amount = new Intl.NumberFormat(I18n.locale(), { style: 'currency', currency: s.currency.code || 'USD' }).format(total * (Number(s.currency.rate) || 1));
+  tray.setToolTip(T('Tokentank: {amount} this month', { amount }));
 }
 
 // "Start with Windows": only once setup is done, and only for the installed app
@@ -356,7 +366,7 @@ function newer(a, b) {
   return false;
 }
 async function checkLatestRelease() {
-  setUpdate('checking', 'Checking for updates…');
+  setUpdate('checking', T('Checking for updates…'));
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 15000);
@@ -367,8 +377,8 @@ async function checkLatestRelease() {
     if (!res.ok) throw new Error(String(res.status));
     const tag = String((await res.json()).tag_name || '');
     const latest = tag.replace(/^v/, '');
-    if (latest && newer(latest, app.getVersion())) setUpdate('available', `Version ${latest} is available.`, latest);
-    else setUpdate('current', 'You have the latest version.');
+    if (latest && newer(latest, app.getVersion())) setUpdate('available', T('Version {version} is available.', { version: latest }), latest);
+    else setUpdate('current', T('You have the latest version.'));
   } catch {
     setUpdate('error', 'Couldn’t check for updates right now. Check your internet connection.');
   }
@@ -386,17 +396,17 @@ function getUpdater() {
   updater.autoDownload = true;
   updater.autoInstallOnAppQuit = true;
   let pending = null;
-  updater.on('checking-for-update', () => setUpdate('checking', 'Checking for updates…'));
-  updater.on('update-not-available', () => setUpdate('current', 'You have the latest version.'));
-  updater.on('update-available', (i) => { pending = i.version; setUpdate('downloading', `Downloading version ${i.version}…`, i.version); });
-  updater.on('download-progress', (p) => setUpdate('downloading', `Downloading version ${pending}… ${Math.round(p.percent || 0)}%`, pending));
-  updater.on('update-downloaded', (i) => setUpdate('ready', `Version ${i.version} is ready to install.`, i.version));
-  updater.on('error', () => setUpdate('error', 'Couldn’t check for updates right now. Check your internet connection.'));
+  updater.on('checking-for-update', () => setUpdate('checking', T('Checking for updates…')));
+  updater.on('update-not-available', () => setUpdate('current', T('You have the latest version.')));
+  updater.on('update-available', (i) => { pending = i.version; setUpdate('downloading', T('Downloading version {version}…', { version: i.version }), i.version); });
+  updater.on('download-progress', (p) => setUpdate('downloading', T('Downloading version {version}… {pct}%', { version: pending, pct: Math.round(p.percent || 0) }), pending));
+  updater.on('update-downloaded', (i) => setUpdate('ready', T('Version {version} is ready to install.', { version: i.version }), i.version));
+  updater.on('error', () => setUpdate('error', T('Couldn’t check for updates right now. Check your internet connection.')));
   return updater;
 }
 async function checkForUpdates(manual = false) {
   if (DEMO || !app.isPackaged) {
-    if (manual) setUpdate('error', 'Updates are off while running from source or in demo mode.');
+    if (manual) setUpdate('error', T('Updates are off while running from source or in demo mode.'));
     return;
   }
   if (!manual && store.get().autoUpdate === false) return;
@@ -424,11 +434,13 @@ function registerIpc() {
   ipcMain.handle('settings:save', (_e, next) => {
     const cur = store.get();
     // The UI may only change these fields.
-    const allowed = ['refreshMinutes', 'alwaysOnTop', 'launchAtLogin', 'autoUpdate', 'firstRunDone', 'detail', 'currency', 'opacity', 'collapsed', 'alerts', 'platforms', 'subscriptions'];
+    const allowed = ['refreshMinutes', 'alwaysOnTop', 'launchAtLogin', 'autoUpdate', 'firstRunDone', 'detail', 'currency', 'opacity', 'collapsed', 'alerts', 'platforms', 'subscriptions', 'language'];
+    if ('language' in next && !['auto', ...I18n.LANGUAGES.map(([k]) => k)].includes(next.language)) delete next.language;
     const patch = {};
     for (const k of allowed) if (k in next) patch[k] = next[k];
     store.set({ ...cur, ...patch });
     const s = store.get();
+    if (s.language !== cur.language) { applyLanguage(); buildTrayMenu(); updateTrayTooltip(); }
     win.setAlwaysOnTop(!!s.alwaysOnTop, 'floating');
     applyLoginItem();
     schedule();
@@ -442,7 +454,7 @@ function registerIpc() {
     if (!t) throw new Error('Unknown type');
     const s = store.get();
     const id = `${type}-${Date.now().toString(36)}`;
-    const p = platform(id, type, String(name || t.name || t.label).slice(0, 40), {}, t.kind);
+    const p = platform(id, type, String(name || T(t.name) || t.label).slice(0, 40), {}, t.kind);
     p.enabled = type === 'manual'; // others switch on once their key passes the test
     p.show = { ...(PRESETS[s.detail] || PRESETS.standard) };
     store.set({ ...s, platforms: [...s.platforms, p] });
@@ -463,14 +475,14 @@ function registerIpc() {
   });
   // Setup screen: try a pasted key before saving it. Returns { ok, spend } or { ok: false, error }.
   ipcMain.handle('key:test', async (_e, { id, key, extra }) => {
-    if (!validId(id)) return { ok: false, error: 'Unknown platform' };
+    if (!validId(id)) return { ok: false, error: T('Unknown service') };
     const clean = String(key || '').trim();
-    if (!clean) return { ok: false, error: 'Paste a key first.' };
-    if (!keys.available()) return { ok: false, error: 'Secure storage is not available on this computer, so the key cannot be saved.' };
+    if (!clean) return { ok: false, error: T('Paste a key first.') };
+    if (!keys.available()) return { ok: false, error: T('Secure storage is not available on this computer, so the key cannot be saved.') };
     const s = store.get();
     const p = s.platforms.find((x) => x.id === id);
     const type = TYPES[p.type];
-    if (!type || !type.keyLabel) return { ok: false, error: 'This platform has no key.' };
+    if (!type || !type.keyLabel) return { ok: false, error: T('This service has no key.') };
     try {
       const options = { ...p.options };
       for (const [k, v] of Object.entries(extra || {})) if (['teamId', 'accountId'].includes(k) && v != null) options[k] = String(v).trim();
@@ -517,7 +529,7 @@ function registerIpc() {
   ipcMain.handle('history:export', async (_e, csv) => {
     if (typeof csv !== 'string' || csv.length > 5e6) return { ok: false };
     const { canceled, filePath } = await dialog.showSaveDialog(win, {
-      title: 'Export spend history',
+      title: T('Export spend history'),
       defaultPath: path.join(app.getPath('downloads'), `tokentank-spend-${ymd(new Date())}.csv`),
       filters: [{ name: 'CSV', extensions: ['csv'] }],
     });
@@ -532,10 +544,10 @@ function registerIpc() {
     // The first time, say where the widget went: the tray icon is easy to miss.
     if (store.get().hideTipShown || DEMO) return;
     store.patch({ hideTipShown: true });
-    const title = 'Tokentank is still running';
+    const title = T('Tokentank is still running');
     const content = process.platform === 'darwin'
-      ? 'Click the Tokentank icon in the menu bar to open it again.'
-      : 'Click the Tokentank icon near the clock to open it again. It may be under the ^ arrow.';
+      ? T('Click the Tokentank icon in the menu bar to open it again.')
+      : T('Click the Tokentank icon near the clock to open it again. It may be under the ^ arrow.');
     if (process.platform === 'win32' && tray) tray.displayBalloon({ title, content, icon: iconImage() });
     else if (Notification.isSupported()) new Notification({ title, body: content, icon: iconImage() }).show();
   });
@@ -562,6 +574,7 @@ app.whenReady().then(async () => {
   if (process.platform === 'darwin' && app.dock) app.dock.hide();
   const dir = app.getPath('userData');
   store = new Store(dir, { readOnly: DEMO });
+  applyLanguage();
   keys = new KeyStore(dir, safeStorage);
   await keys.init();
   if (DEMO) {
@@ -583,8 +596,8 @@ app.whenReady().then(async () => {
           mode: 'credits',
           source: 'manual',
           grants: [
-            { label: 'Monthly free credit', amount: 25, asOf: first, expires: monthEnd },
-            { label: 'Prepaid top-up', amount: 40, asOf: first, expires: null },
+            { label: T('Monthly free credit'), amount: 25, asOf: first, expires: monthEnd },
+            { label: T('Prepaid top-up'), amount: 40, asOf: first, expires: null },
           ],
         },
       }),

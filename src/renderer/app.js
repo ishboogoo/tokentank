@@ -10,7 +10,17 @@ const PRESETS = {
   standard: { gauge: true, forecast: true, burn: false, breakdown: true, chart: true, daysLeft: true },
   detailed: { gauge: true, forecast: true, burn: true, breakdown: true, chart: true, daysLeft: true },
 };
-const OSNAME = /Windows/.test(navigator.userAgent) ? 'Windows' : /Mac/.test(navigator.userAgent) ? 'your Mac' : 'your computer';
+const OSKIND = /Windows/.test(navigator.userAgent) ? 'win' : /Mac/.test(navigator.userAgent) ? 'mac' : 'other';
+// Interface language (see src/i18n). T() translates; N() only marks a string for translation where it's defined.
+const { T } = window.I18n;
+const N = (s) => s;
+const LOCALE = () => window.I18n.locale();
+const startsWithOs = () => (OSKIND === 'win' ? T('Open when Windows starts') : OSKIND === 'mac' ? T('Open when your Mac starts') : T('Open when your computer starts'));
+// "Claude and OpenAI" / "Claude、OpenAI"
+const listOf = (names) => new Intl.ListFormat(LOCALE(), { type: 'conjunction' }).format(names);
+// Units a vendor reports (ElevenLabs: credits).
+const UNITS = { credits: N('credits'), characters: N('characters') };
+const unit = (u) => (UNITS[u] ? T(UNITS[u]) : u);
 
 let S = null; // settings (public copy, no keys)
 let U = {}; // latest usage per platform id
@@ -77,12 +87,12 @@ function money(usd, currency, short = false) {
   const limit = zeroDec ? 10000000 : 100000;
   if (short && Math.abs(v) >= limit) {
     try {
-      return new Intl.NumberFormat(undefined, { style: 'currency', currency: code, notation: 'compact', maximumFractionDigits: 1 }).format(v);
+      return new Intl.NumberFormat(LOCALE(), { style: 'currency', currency: code, notation: 'compact', maximumFractionDigits: 1 }).format(v);
     } catch { /* fall through to the full amount */ }
   }
   const digits = zeroDec ? 0 : Math.abs(v) >= 1000 ? 0 : 2;
   try {
-    return new Intl.NumberFormat(undefined, { style: 'currency', currency: code, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(v);
+    return new Intl.NumberFormat(LOCALE(), { style: 'currency', currency: code, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(v);
   } catch {
     return `${v.toFixed(digits)} ${code}`;
   }
@@ -90,16 +100,16 @@ function money(usd, currency, short = false) {
 function ago(t) {
   if (!t) return '';
   const m = Math.round((Date.now() - t) / 60000);
-  if (m < 1) return 'just now';
-  if (m < 60) return `${m} min ago`;
+  if (m < 1) return T('just now');
+  if (m < 60) return T('{n} min ago', { n: m });
   const hrs = Math.round(m / 60);
-  return hrs < 48 ? `${hrs} h ago` : `${Math.round(hrs / 24)} days ago`;
+  return hrs < 48 ? T('{n} h ago', { n: hrs }) : T('{n} days ago', { n: Math.round(hrs / 24) });
 }
 function days(n) {
   if (n == null) return '';
-  if (n < 1) return 'today';
+  if (n < 1) return T('today');
   const d = Math.ceil(n);
-  return `${d} day${d === 1 ? '' : 's'}`;
+  return d === 1 ? T('1 day') : T('{n} days', { n: d });
 }
 function monthToDate(result) {
   if (!result) return 0;
@@ -109,7 +119,7 @@ function monthToDate(result) {
   return result.daily.filter((d) => d.date >= first).reduce((a, d) => a + d.usd, 0);
 }
 function compact(n) {
-  return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n);
+  return new Intl.NumberFormat(LOCALE(), { notation: 'compact', maximumFractionDigits: 1 }).format(n);
 }
 const usdOnly = (r) => !r?.currency || r.currency === 'USD';
 const KINDS = () => S.types || {};
@@ -142,7 +152,7 @@ function flushSave() {
   return saveTimer ? save(true) : Promise.resolve();
 }
 let savedTimer = null;
-function showSaved(text = 'Saved') {
+function showSaved(text = T('Saved')) {
   let t = document.getElementById('toast');
   if (!t) {
     t = h('div', { id: 'toast', role: 'status', 'aria-live': 'polite' });
@@ -156,11 +166,17 @@ function showSaved(text = 'Saved') {
 // The app's reply to a save carries fields only it knows (which keys are stored,
 // update status). Copy those in, but keep our own objects, so a click handler made
 // before the save still changes the live settings and not a stale copy.
-const APP_FIELDS = ['keys', 'about', 'secureStorage', 'types', 'demo', 'startStep', 'os'];
+const APP_FIELDS = ['keys', 'about', 'secureStorage', 'types', 'demo', 'startStep', 'os', 'systemLocale'];
 function mergeFromApp(fresh) {
   if (!fresh) return;
   for (const k of APP_FIELDS) if (k in fresh) S[k] = fresh[k];
   S.alwaysOnTop = fresh.alwaysOnTop;
+}
+// Pick the interface language (the computer's unless one is chosen in Settings).
+// lang on <html> also makes Windows draw kanji with Japanese fonts, not Chinese ones.
+function applyLanguage() {
+  window.I18n.setLanguage(S.language, S.systemLocale || navigator.language);
+  document.documentElement.lang = window.I18n.language();
 }
 function plat(id) {
   return S.platforms.find((p) => p.id === id);
@@ -178,39 +194,39 @@ function renderHeader() {
   const title = $('.title');
   const actions = $('#actions');
   if (view === 'history') {
-    title.replaceChildren(h('div', { class: 'page' }, iconBtn('back', 'Back (Esc)', () => setView('list')), h('span', { class: 'page-title' }, 'History')));
+    title.replaceChildren(h('div', { class: 'page' }, iconBtn('back', T('Back (Esc)'), () => setView('list')), h('span', { class: 'page-title' }, T('History'))));
   } else if (view === 'settings') {
-    title.replaceChildren(h('div', { class: 'page' }, iconBtn('back', 'Back (Esc)', () => (detailId ? openDetail(null) : setView('list'))), h('span', { class: 'page-title' }, detailId ? plat(detailId)?.name || 'Settings' : 'Settings')));
+    title.replaceChildren(h('div', { class: 'page' }, iconBtn('back', T('Back (Esc)'), () => (detailId ? openDetail(null) : setView('list'))), h('span', { class: 'page-title' }, detailId ? plat(detailId)?.name || T('Settings') : T('Settings'))));
   } else if (view === 'setup') {
     const back = wizBack();
     // The step's own title is the loudest thing on a setup screen, so the bar holds only Back.
-    title.replaceChildren(h('div', { class: 'page' }, back ? iconBtn('back', 'Back', back) : null));
+    title.replaceChildren(h('div', { class: 'page' }, back ? iconBtn('back', T('Back'), back) : null));
   } else {
     const api = enabled.filter((p) => usdOnly(U[p.id]?.result)).reduce((a, p) => a + monthToDate(U[p.id]?.result), 0);
     const subs = window.Budgets.subscriptionsUSD(S.subscriptions || [], S.currency).total;
     const total = api + subs;
     const hasAny = anyData || subs > 0;
     title.replaceChildren(
-      h('span', { class: 'eyebrow' }, subs > 0 ? 'Month + plans' : 'This month'),
-      h('span', { class: 'total', 'aria-live': 'polite', title: hasAny ? (subs > 0 ? `${money(api)} API spend this month plus ${money(subs)} in subscriptions` : `${money(total)} spent this month across all services`) : 'Spent this month across all services' }, hasAny ? money(total, null, true) : '—')
+      h('span', { class: 'eyebrow' }, subs > 0 ? T('Month + plans') : T('This month')),
+      h('span', { class: 'total', 'aria-live': 'polite', title: hasAny ? (subs > 0 ? T('{api} API spend this month plus {subs} in subscriptions', { api: money(api), subs: money(subs) }) : T('{amount} spent this month across all services', { amount: money(total) })) : T('Spent this month across all services') }, hasAny ? money(total, null, true) : '—')
     );
   }
   const btns = [
-    view === 'list' && !S.collapsed ? iconBtn('refresh', 'Refresh now', doRefresh, refreshing ? 'spin' : '') : null,
-    view === 'list' && !S.collapsed ? iconBtn('pin', S.alwaysOnTop ? 'Keep on top: on' : 'Keep on top: off', () => {
+    view === 'list' && !S.collapsed ? iconBtn('refresh', T('Refresh now'), doRefresh, refreshing ? 'spin' : '') : null,
+    view === 'list' && !S.collapsed ? iconBtn('pin', S.alwaysOnTop ? T('Keep on top: on') : T('Keep on top: off'), () => {
       S.alwaysOnTop = !S.alwaysOnTop;
       widget.setOnTop(S.alwaysOnTop);
       renderHeader();
     }, S.alwaysOnTop ? 'on' : '', { 'aria-pressed': String(!!S.alwaysOnTop) }) : null,
-    view === 'list' && !S.collapsed ? iconBtn('gear', 'Settings', () => { detailId = null; setView('settings'); }) : null,
+    view === 'list' && !S.collapsed ? iconBtn('gear', T('Settings'), () => { detailId = null; setView('settings'); }) : null,
     view === 'list'
-      ? iconBtn(S.collapsed ? 'down' : 'up', S.collapsed ? 'Show details' : 'Collapse to one line', () => {
+      ? iconBtn(S.collapsed ? 'down' : 'up', S.collapsed ? T('Show details') : T('Collapse to one line'), () => {
           S.collapsed = !S.collapsed;
           save();
           render();
         }, '', { 'aria-expanded': String(!S.collapsed) })
       : null,
-    iconBtn('close', S.os === 'darwin' ? 'Hide (open it again from the menu bar)' : 'Hide (open it again from the tray, near the clock)', () => widget.hide()),
+    iconBtn('close', S.os === 'darwin' ? T('Hide (open it again from the menu bar)') : T('Hide (open it again from the tray, near the clock)'), () => widget.hide()),
   ];
   actions.replaceChildren(...btns.filter(Boolean));
   actions.classList.toggle('keep', view !== 'list' || refreshing);
@@ -242,7 +258,7 @@ function chart(p, daily) {
   svg.setAttribute('viewBox', '0 0 140 32');
   svg.setAttribute('preserveAspectRatio', 'none');
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', `Daily spend for the last ${last.length} days, peak ${money(max)}`);
+  svg.setAttribute('aria-label', T('Daily spend for the last {n} days, peak {amount}', { n: last.length, amount: money(max) }));
   const w = 140 / 14;
   const today = new Date().toISOString().slice(0, 10);
   last.forEach((d, i) => {
@@ -266,7 +282,7 @@ function chart(p, daily) {
   base.setAttribute('y1', '31.5');
   base.setAttribute('y2', '31.5');
   svg.append(base);
-  return h('div', { class: 'chart-wrap' }, svg, h('div', { class: 'caption' }, h('span', {}, `${last.length} days`), h('span', { class: 'num' }, `peak ${money(max)}`)));
+  return h('div', { class: 'chart-wrap' }, svg, h('div', { class: 'caption' }, h('span', {}, T('{n} days', { n: last.length })), h('span', { class: 'num' }, T('peak {amount}', { amount: money(max) }))));
 }
 
 function gaugeBar(p, g, ins) {
@@ -282,8 +298,8 @@ function gaugeBar(p, g, ins) {
   parts.push(fill);
   const label =
     g.kind === 'spend'
-      ? `${Math.round(g.fraction * 100)}% of your monthly limit used`
-      : `${Math.round(g.fraction * 100)}% left`;
+      ? T('{pct}% of your monthly limit used', { pct: Math.round(g.fraction * 100) })
+      : T('{pct}% left', { pct: Math.round(g.fraction * 100) });
   return h('div', { class: 'gauge', role: 'progressbar', 'aria-label': label, 'aria-valuenow': String(Math.round(g.fraction * 100)), 'aria-valuemin': '0', 'aria-valuemax': '100' }, parts);
 }
 
@@ -294,43 +310,43 @@ function metaLine(p, u) {
   const right = [];
   if (!g) return null;
   if (p.options?.manual) {
-    const d = p.options.manualAsOf ? new Date(p.options.manualAsOf + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
-    return h('div', { class: 'meta' }, h('span', {}, d ? `Typed in on ${d}` : 'Typed in by you'),
-      h('span', { class: 'right' }, h('button', { class: 'link', onclick: () => { tab = 'platforms'; detailId = p.id; setView('settings'); } }, 'Update')));
+    const d = p.options.manualAsOf ? new Date(p.options.manualAsOf + 'T12:00:00').toLocaleDateString(LOCALE(), { month: 'short', day: 'numeric' }) : null;
+    return h('div', { class: 'meta' }, h('span', {}, d ? T('Typed in on {date}', { date: d }) : T('Typed in by you')),
+      h('span', { class: 'right' }, h('button', { class: 'link', onclick: () => { tab = 'platforms'; detailId = p.id; setView('settings'); } }, T('Update'))));
   }
   const cur = u.result?.currency;
   if (g.kind === 'quota') {
-    left.push(`${compact(g.used)} of ${compact(g.total)} ${g.unit} used`);
-    if (g.resetDays != null) right.push(`resets in ${days(g.resetDays)}`);
+    left.push(T('{used} of {total} {unit} used', { used: compact(g.used), total: compact(g.total), unit: unit(g.unit) }));
+    if (g.resetDays != null) right.push(T('resets in {days}', { days: days(g.resetDays) }));
     return h('div', { class: 'meta' }, h('span', {}, left), h('span', { class: 'right' }, right));
   }
   if (g.kind === 'credits' && g.fromApi && KINDS()[p.type]?.kind === 'balance') {
-    left.push(`balance from ${KINDS()[p.type]?.name || 'the vendor'}`);
-    if (g.total && g.remaining != null && g.total > g.remaining) right.push(`of ${money(g.total, cur)}`);
+    left.push(T('balance from {name}', { name: KINDS()[p.type]?.name || T('the vendor') }));
+    if (g.total && g.remaining != null && g.total > g.remaining) right.push(T('of {amount}', { amount: money(g.total, cur) }));
     return h('div', { class: 'meta' }, h('span', {}, left), h('span', { class: 'right' }, right));
   }
   if (g.kind === 'spend') {
-    left.push(g.limit ? `of ${money(g.limit)} limit` : 'this month');
+    left.push(g.limit ? T('of {amount} limit', { amount: money(g.limit) }) : T('this month'));
     if (p.show.forecast && ins.forecast != null)
-      right.push(h('span', { class: ins.forecastOverLimit ? 'warn-text' : '' }, `on pace for ${money(ins.forecast)}`));
+      right.push(h('span', { class: ins.forecastOverLimit ? 'warn-text' : '' }, T('on pace for {amount}', { amount: money(ins.forecast) })));
   } else if (g.needsSetup) {
-    left.push(h('button', { class: 'link', onclick: () => { tab = 'platforms'; detailId = p.id; setView('settings'); } }, 'Add your credits'));
+    left.push(h('button', { class: 'link', onclick: () => { tab = 'platforms'; detailId = p.id; setView('settings'); } }, T('Add your credits')));
   } else {
     // Credits: lead with what's left of what, and when it runs out; spend comes second.
-    if (g.total) left.push(`of ${money(g.total, cur, true)}`);
+    if (g.total) left.push(T('of {amount}', { amount: money(g.total, cur, true) }));
     const exp = g.nextExpiry;
     if (exp && exp.daysLeft != null)
       right.push(exp.monthly
-        ? `refills in ${days(exp.daysLeft + 1)}`
-        : h('span', { class: exp.daysLeft <= (S.alerts.expiryDays || 7) ? 'warn-text' : '' }, `expires in ${days(exp.daysLeft)}`));
-    const second = [`${money(monthToDate(u.result), cur, true)} spent this month`];
+        ? T('refills in {days}', { days: days(exp.daysLeft + 1) })
+        : h('span', { class: exp.daysLeft <= (S.alerts.expiryDays || 7) ? 'warn-text' : '' }, T('expires in {days}', { days: days(exp.daysLeft) })));
+    const second = [T('{amount} spent this month', { amount: money(monthToDate(u.result), cur, true) })];
     // Spend no credit pays for gets a line of its own, so the longer words fit at the default width (issue #15).
     const uncovered = g.overage > 0.005
-      ? h('div', { class: 'meta meta-2' }, h('span', { class: 'warn-text', title: 'Billed as usual, because none of the credits you’ve entered pays for it.' },
-        `${money(g.overage, cur, true)} not covered by the credits you’ve entered`))
+      ? h('div', { class: 'meta meta-2' }, h('span', { class: 'warn-text', title: T('Billed as usual, because none of the credits you’ve entered pays for it.') },
+        T('{amount} not covered by the credits you’ve entered', { amount: money(g.overage, cur, true) })))
       : null;
     if (!uncovered && ins.wouldWaste >= Math.max(1, 0.05 * (ins.expiringAmount || 0)) && ins.daysLeft != null && ins.daysLeft <= 14)
-      second.push(h('span', { class: 'warn-text', title: `At your current pace, ${money(ins.wouldWaste, cur)} of “${ins.expiringLabel}” ${ins.expiringMonthly ? 'is lost when it refills' : 'expires unused'}.` }, ` · ${money(ins.wouldWaste, cur, true)} may go unused`));
+      second.push(h('span', { class: 'warn-text', title: (ins.expiringMonthly ? T('At your current pace, {amount} of “{credit}” is lost when it refills.', { amount: money(ins.wouldWaste, cur), credit: ins.expiringLabel }) : T('At your current pace, {amount} of “{credit}” expires unused.', { amount: money(ins.wouldWaste, cur), credit: ins.expiringLabel })) }, T(' · {amount} may go unused', { amount: money(ins.wouldWaste, cur, true) })));
     return h('div', {}, h('div', { class: 'meta' }, h('span', {}, left), h('span', { class: 'right' }, right)),
       h('div', { class: 'meta meta-2' }, h('span', {}, second)), uncovered);
   }
@@ -345,38 +361,38 @@ function detail(p, u) {
   const facts = [];
   const fact = (k, v, cls) => facts.push(h('span', { class: 'k' }, k), h('span', { class: `v ${cls || ''}` }, v));
   if (r && g && g.kind === 'quota') {
-    fact('Used this period', `${compact(g.used)} ${g.unit}`);
-    fact('Plan allowance', `${compact(g.total)} ${g.unit}`);
-    if (g.resetDays != null) fact('Resets in', days(g.resetDays));
-    if (r.spend > 0) fact('Charged beyond the plan', money(r.spend), 'warn-text');
+    fact(T('Used this period'), `${compact(g.used)} ${unit(g.unit)}`);
+    fact(T('Plan allowance'), `${compact(g.total)} ${unit(g.unit)}`);
+    if (g.resetDays != null) fact(T('Resets in'), days(g.resetDays));
+    if (r.spend > 0) fact(T('Charged beyond the plan'), money(r.spend), 'warn-text');
   } else if (r && g) {
     if (g.kind === 'credits' && !g.needsSetup) {
-      if (!g.fromApi && g.total != null && g.remaining != null) fact('Used from credits', money(Math.max(0, g.total - g.remaining)));
-      if (g.overage > 0.005) fact('Not covered by the credits you’ve entered', money(g.overage), 'warn-text');
-      if (p.show.daysLeft && ins.perDayToUseUp != null) fact('Daily pace to use them up', money(ins.perDayToUseUp));
-      if (p.show.daysLeft && ins.wouldWaste > 0.005) fact('Would go unused at your pace', money(ins.wouldWaste), 'warn-text');
-      if (ins.runsOutInDays != null && Number.isFinite(ins.runsOutInDays)) fact('Runs out at your pace in', days(ins.runsOutInDays));
-      if (g.fromApi) fact('Balance', 'from the vendor');
+      if (!g.fromApi && g.total != null && g.remaining != null) fact(T('Used from credits'), money(Math.max(0, g.total - g.remaining)));
+      if (g.overage > 0.005) fact(T('Not covered by the credits you’ve entered'), money(g.overage), 'warn-text');
+      if (p.show.daysLeft && ins.perDayToUseUp != null) fact(T('Daily pace to use them up'), money(ins.perDayToUseUp));
+      if (p.show.daysLeft && ins.wouldWaste > 0.005) fact(T('Would go unused at your pace'), money(ins.wouldWaste), 'warn-text');
+      if (ins.runsOutInDays != null && Number.isFinite(ins.runsOutInDays)) fact(T('Runs out at your pace in'), days(ins.runsOutInDays));
+      if (g.fromApi) fact(T('Balance'), T('from the vendor'));
     } else if (g.kind === 'spend' && p.show.forecast && ins.forecast != null) {
-      fact('Month-end forecast', money(ins.forecast), ins.forecastOverLimit ? 'warn-text' : '');
-      if (g.limit) fact('Monthly limit', money(g.limit));
+      fact(T('Month-end forecast'), money(ins.forecast), ins.forecastOverLimit ? 'warn-text' : '');
+      if (g.limit) fact(T('Monthly limit'), money(g.limit));
     }
     if (p.show.burn) {
-      fact('Per hour, last 3 h', ins.burnPerHour != null ? money(ins.burnPerHour) : 'after a few refreshes', ins.spike ? 'high-text' : '');
-      if (ins.baselinePerHour != null) fact('Usual per hour', money(ins.baselinePerHour));
+      fact(T('Per hour, last 3 h'), ins.burnPerHour != null ? money(ins.burnPerHour) : T('after a few refreshes'), ins.spike ? 'high-text' : '');
+      if (ins.baselinePerHour != null) fact(T('Usual per hour'), money(ins.baselinePerHour));
     }
   }
   if (facts.length) out.push(h('div', { class: 'facts' }, facts));
   // With more than one credit, show how each is doing so the split is clear.
   const prods = window.Credits.productsFor(p.type);
   if (g && g.kind === 'credits' && !g.fromApi && ((g.grants || []).length > 1 || (g.grants || []).some((x) => x.monthly || x.covers))) {
-    const when = (gr) => (gr.monthly && gr.renews ? `refills ${shortDate(gr.renews)}`
-      : gr.expires ? (gr.daysLeft < 1 ? 'expires today' : `expires in ${days(gr.daysLeft)}`) : 'no expiry');
-    const what = (gr) => (prods && gr.covers ? (gr.covers.includes('claude_code') ? '' : ' · no Claude Code') : '');
-    out.push(h('div', { class: 'facts grants-list', 'aria-label': 'Credits' },
+    const when = (gr) => (gr.monthly && gr.renews ? T('refills {date}', { date: shortDate(gr.renews) })
+      : gr.expires ? (gr.daysLeft < 1 ? T('expires today') : T('expires in {days}', { days: days(gr.daysLeft) })) : T('no expiry'));
+    const what = (gr) => (prods && gr.covers ? (gr.covers.includes('claude_code') ? '' : T(' · no Claude Code')) : '');
+    out.push(h('div', { class: 'facts grants-list', 'aria-label': T('Credits') },
       g.grants.map((gr) => [
-        h('span', { class: 'k' }, gr.label || 'Credit', h('span', { class: 'sub' }, when(gr) + what(gr))),
-        h('span', { class: 'v' }, `${money(gr.left, r?.currency)} of ${money(gr.amount, r?.currency, true)}`),
+        h('span', { class: 'k' }, gr.label || T('Credit'), h('span', { class: 'sub' }, when(gr) + what(gr))),
+        h('span', { class: 'v' }, T('{left} of {total}', { left: money(gr.left, r?.currency), total: money(gr.amount, r?.currency, true) })),
       ]).flat()));
   }
   // Claude Code spend in the period shown, so it's clear which credit paid for it.
@@ -384,34 +400,34 @@ function detail(p, u) {
     const code = r.daily.reduce((a, d) => a + (Number(d.by?.claude_code) || 0), 0);
     if (code > 0.005 && (g.grants || []).some((x) => x.covers && !x.covers.includes('claude_code'))) {
       out.push(h('div', { class: 'facts' },
-        h('span', { class: 'k' }, `Claude Code since ${shortDate(u.since || todayYmd())}`,
-          h('span', { class: 'sub' }, `not paid from ${(g.grants.find((x) => x.covers && !x.covers.includes('claude_code')) || {}).label || 'plan credits'}`)),
+        h('span', { class: 'k' }, T('Claude Code since {date}', { date: shortDate(u.since || todayYmd()) }),
+          h('span', { class: 'sub' }, T('not paid from {credit}', { credit: (g.grants.find((x) => x.covers && !x.covers.includes('claude_code')) || {}).label || T('plan credits') }))),
         h('span', { class: 'v' }, money(code, r?.currency))));
     }
   }
   // Budgets for one key, project or model.
   const bl = r ? window.Budgets.evaluate(p, r).filter((b) => b.active) : [];
   if (bl.length) {
-    out.push(h('div', { class: 'facts grants-list', 'aria-label': 'Budgets' },
+    out.push(h('div', { class: 'facts grants-list', 'aria-label': T('Budgets') },
       bl.map((b) => [
-        h('span', { class: 'k' }, b.label, h('span', { class: 'sub' }, `budget ${b.period === 'week' ? 'this week' : 'this month'}`)),
-        h('span', { class: `v ${b.level === 'high' ? 'high-text' : b.level === 'warn' ? 'warn-text' : ''}` }, `${money(b.spent, r.currency)} of ${money(Number(b.amount), r.currency, true)}`),
+        h('span', { class: 'k' }, b.label, h('span', { class: 'sub' }, b.period === 'week' ? T('budget this week') : T('budget this month'))),
+        h('span', { class: `v ${b.level === 'high' ? 'high-text' : b.level === 'warn' ? 'warn-text' : ''}` }, T('{left} of {total}', { left: money(b.spent, r.currency), total: money(Number(b.amount), r.currency, true) })),
       ]).flat()));
   }
   const t = KINDS()[p.type];
   if ((t?.kind === 'spend' || p.options?.manual) && !(g && g.fromApi)) {
     const hasCredits = (p.gauge.grants || []).some((x) => Number(x.amount) > 0 || (x.repeat === 'monthly' && Number(x.total) > 0));
     out.push(h('div', { class: 'card-links' },
-      h('button', { class: 'link', onclick: () => startCredits(p, { another: hasCredits }) }, hasCredits ? 'Add another credit' : 'Add credits'),
-      g && g.kind === 'credits' && hasCredits ? h('button', { class: 'link', onclick: () => startCredits(p, { match: true }) }, 'Match billing page') : null,
-      g && g.kind === 'credits' ? h('button', { class: 'link', onclick: () => { tab = 'platforms'; detailId = p.id; setView('settings'); } }, 'Edit credits') : null,
-      t.usageUrl ? h('button', { class: 'link', onclick: () => widget.openLink(t.usageUrl) }, `${t.usageLabel || 'Open usage'} ↗`) : null));
+      h('button', { class: 'link', onclick: () => startCredits(p, { another: hasCredits }) }, hasCredits ? T('Add another credit') : T('Add credits')),
+      g && g.kind === 'credits' && hasCredits ? h('button', { class: 'link', onclick: () => startCredits(p, { match: true }) }, T('Match billing page')) : null,
+      g && g.kind === 'credits' ? h('button', { class: 'link', onclick: () => { tab = 'platforms'; detailId = p.id; setView('settings'); } }, T('Edit credits')) : null,
+      t.usageUrl ? h('button', { class: 'link', onclick: () => widget.openLink(t.usageUrl) }, `${t.usageLabel || T('Open usage')} ↗`) : null));
   }
   if (p.show.breakdown && r && r.items.length) {
     const top = r.items.slice(0, 5);
     const max = top[0].usd || 1;
     out.push(
-      h('div', { class: 'items', role: 'list', 'aria-label': 'Top items' },
+      h('div', { class: 'items', role: 'list', 'aria-label': T('Top items') },
         top.map((it) => {
           const bar = h('span');
           bar.style.width = `${Math.max(2, (it.usd / max) * 100)}%`;
@@ -433,14 +449,14 @@ function row(p) {
   const stale = isStale(u);
   const credits = g?.kind === 'credits' && !g.needsSetup;
   const amount = g?.kind === 'quota'
-    ? [compact(g.remaining), h('span', { class: 'unit' }, `${g.unit} left`)]
+    ? [compact(g.remaining), h('span', { class: 'unit' }, T('{unit} left', { unit: unit(g.unit) }))]
     : credits
-    ? [money(g.remaining, u.result?.currency, true), h('span', { class: 'unit' }, 'left')]
+    ? [money(g.remaining, u.result?.currency, true), h('span', { class: 'unit' }, T('left'))]
     : u?.result
     ? money(monthToDate(u.result), u.result?.currency, true)
     : '';
-  const fullAmount = g?.kind === 'quota' ? `${Math.round(g.remaining).toLocaleString()} ${g.unit} left`
-    : credits ? `${money(g.remaining, u.result?.currency)} left` : u?.result ? money(monthToDate(u.result), u.result?.currency) : null;
+  const fullAmount = g?.kind === 'quota' ? T('{amount} {unit} left', { amount: Math.round(g.remaining).toLocaleString(LOCALE()), unit: unit(g.unit) })
+    : credits ? T('{amount} left', { amount: money(g.remaining, u.result?.currency) }) : u?.result ? money(monthToDate(u.result), u.result?.currency) : null;
   const loading = !u?.result && !u?.error;
   const head = h(
     'button',
@@ -457,7 +473,7 @@ function row(p) {
       },
     },
     h('span', { class: 'name', title: p.name }, p.name),
-    ins.spike ? h('span', { class: 'flag', title: 'Spending spike', 'aria-label': 'Spending spike' }, icon('spike')) : null,
+    ins.spike ? h('span', { class: 'flag', title: T('Spending spike'), 'aria-label': T('Spending spike') }, icon('spike')) : null,
     loading ? h('span', { class: 'skeleton short', style: null }) : h('span', { class: `amt ${stale || u?.error ? 'dim' : ''}`, title: fullAmount }, amount),
     h('span', { class: 'chev' }, icon('chev'))
   );
@@ -472,10 +488,10 @@ function row(p) {
   if (u?.error) {
     el.append(
       h('div', { class: 'alert', role: 'alert' }, icon('alert'), h('span', { class: 'msg' }, u.error),
-        h('button', { class: 'link', onclick: doRefresh }, 'Retry'))
+        h('button', { class: 'link', onclick: doRefresh }, T('Retry')))
     );
   } else if (stale) {
-    el.append(h('div', { class: 'stale' }, `Not updated since ${ago(u.updatedAt)}`));
+    el.append(h('div', { class: 'stale' }, T('Not updated since {ago}', { ago: ago(u.updatedAt) })));
   }
   if (p.expanded) {
     const d = detail(p, u);
@@ -493,8 +509,8 @@ function renderList() {
   if (!enabled.length) {
     list.replaceChildren(
       h('div', { class: 'empty' },
-        h('span', {}, waiting.length ? `${waiting.map((p) => p.name).join(' and ')} ${waiting.length > 1 ? 'need' : 'needs'} a key before numbers can show here.` : 'No AI services connected yet.'),
-        h('button', { class: 'btn primary', onclick: waiting.length ? connectWaiting : () => startWizard('pick') }, waiting.length ? `Connect ${waiting[0].name}` : 'Connect a service'))
+        h('span', {}, waiting.length ? (waiting.length > 1 ? T('{names} need a key before numbers can show here.', { names: listOf(waiting.map((p) => p.name)) }) : T('{name} needs a key before numbers can show here.', { name: waiting[0].name })) : T('No AI services connected yet.')),
+        h('button', { class: 'btn primary', onclick: waiting.length ? connectWaiting : () => startWizard('pick') }, waiting.length ? T('Connect {name}', { name: waiting[0].name }) : T('Connect a service')))
     );
   } else {
     list.replaceChildren(...enabled.map(row));
@@ -503,22 +519,22 @@ function renderList() {
     const up = S.about?.update || {};
     if (up.status === 'ready' || up.status === 'available') {
       list.append(h('div', { class: 'row pending' },
-        h('span', {}, up.status === 'ready' ? `Version ${up.version} is ready` : `Version ${up.version} is available`),
+        h('span', {}, up.status === 'ready' ? T('Version {version} is ready', { version: up.version }) : T('Version {version} is available', { version: up.version })),
         up.status === 'ready'
-          ? h('button', { class: 'link', onclick: () => widget.installUpdate() }, 'Restart to update')
-          : h('button', { class: 'link', onclick: () => widget.openLink(`${S.about.releasesUrl}/latest`) }, 'Download')));
+          ? h('button', { class: 'link', onclick: () => widget.installUpdate() }, T('Restart to update'))
+          : h('button', { class: 'link', onclick: () => widget.openLink(`${S.about.releasesUrl}/latest`) }, T('Download'))));
     }
     if (waiting.length) list.append(h('div', { class: 'row pending' },
-      h('span', {}, waiting.length > 1 ? `${waiting.length} services aren’t connected yet` : `${waiting[0].name} isn’t connected yet`),
-      h('button', { class: 'link', onclick: connectWaiting }, 'Connect')));
+      h('span', {}, waiting.length > 1 ? T('{n} services aren’t connected yet', { n: waiting.length }) : T('{name} isn’t connected yet', { name: waiting[0].name })),
+      h('button', { class: 'link', onclick: connectWaiting }, T('Connect'))));
   }
   const newest = Math.max(0, ...enabled.map((p) => U[p.id]?.updatedAt || 0));
   $('#foot').replaceChildren(
-    h('span', {}, refreshing ? 'Updating…' : newest ? `Updated ${ago(newest)}` : '',
-      enabled.length ? h('span', {}, ' · ', h('button', { class: 'link', onclick: () => setView('history') }, 'History')) : null),
+    h('span', {}, refreshing ? T('Updating…') : newest ? T('Updated {ago}', { ago: ago(newest) }) : '',
+      enabled.length ? h('span', {}, ' · ', h('button', { class: 'link', onclick: () => setView('history') }, T('History'))) : null),
     S.demo
-      ? h('button', { class: 'link', title: 'Leave the sample data and connect your own services', onclick: () => widget.setPreview(false) }, 'Sample data · Set up mine')
-      : h('span', {}, `Every ${S.refreshMinutes} min`)
+      ? h('button', { class: 'link', title: T('Leave the sample data and connect your own services'), onclick: () => widget.setPreview(false) }, T('Sample data · Set up mine'))
+      : h('span', {}, T('Every {n} min', { n: S.refreshMinutes }))
   );
   fit();
 }
@@ -551,7 +567,7 @@ function creditsDone(p) {
     detailId = null;
     setView('list');
     showSaved();
-  } }, 'Done'));
+  } }, T('Done')));
 }
 // One row: label on the left, control on the right.
 function cell(label, control) {
@@ -574,35 +590,37 @@ function section(title, rows, footer) {
 }
 function statusText(p) {
   const t = S.types[p.type] || {};
-  if (p.options?.manual) return 'Typed in';
-  if (t.keyLabel && !S.keys[p.id] && !S.demo) return 'Not connected';
-  if (!p.enabled) return 'Off';
-  return 'On';
+  if (p.options?.manual) return T('Typed in');
+  if (t.keyLabel && !S.keys[p.id] && !S.demo) return T('Not connected');
+  if (!p.enabled) return T('Off');
+  return T('On');
 }
 
 // ---------- settings tabs ----------
 function widgetTab() {
   return [
-    section('Detail', [h('div', { class: 'cell' },
-      seg([['minimal', 'Minimal'], ['standard', 'Standard'], ['detailed', 'Detailed']], S.detail, (v) => {
+    section(T('Detail'), [h('div', { class: 'cell' },
+      seg([['minimal', T('Minimal')], ['standard', T('Standard')], ['detailed', T('Detailed')]], S.detail, (v) => {
         S.detail = v;
         S.platforms.forEach((p) => (p.show = { ...PRESETS[v] }));
         save();
         renderSettings();
-      }, 'How much to show'))], 'Applies to every service. Fine-tune each one under Services.'),
-    section('Window', [
-      cell('Keep on top of other windows', sw(S.alwaysOnTop, (v) => { S.alwaysOnTop = v; widget.setOnTop(v); save(); })),
-      cell(`Open when ${OSNAME} starts`, sw(S.launchAtLogin, (v) => { S.launchAtLogin = v; save(); })),
-      cell('Background opacity', h('input', { type: 'range', min: '0.75', max: '1', step: '0.01', value: S.opacity, 'aria-label': 'Background see-through', oninput: (e) => { S.opacity = Number(e.target.value); save(); } })),
+      }, T('How much to show')))], T('Applies to every service. Fine-tune each one under Services.')),
+    section(T('Window'), [
+      cell(T('Keep on top of other windows'), sw(S.alwaysOnTop, (v) => { S.alwaysOnTop = v; widget.setOnTop(v); save(); })),
+      cell(startsWithOs(), sw(S.launchAtLogin, (v) => { S.launchAtLogin = v; save(); })),
+      cell(T('Background opacity'), h('input', { type: 'range', min: '0.75', max: '1', step: '0.01', value: S.opacity, 'aria-label': T('Background see-through'), oninput: (e) => { S.opacity = Number(e.target.value); save(); } })),
     ]),
-    section('Data', [
-      cell('Refresh every', h('select', { onchange: (e) => { S.refreshMinutes = Number(e.target.value); save(); } },
-        [5, 15, 30, 60].map((m) => h('option', { value: m, selected: S.refreshMinutes === m ? 'selected' : null }, `${m} minutes`)))),
-      cell('Currency', h('select', { onchange: (e) => { S.currency.code = e.target.value; if (e.target.value === 'USD') S.currency.rate = 1; save(); renderSettings(); } },
+    section(T('Data'), [
+      cell(T('Refresh every'), h('select', { onchange: (e) => { S.refreshMinutes = Number(e.target.value); save(); } },
+        [5, 15, 30, 60].map((m) => h('option', { value: m, selected: S.refreshMinutes === m ? 'selected' : null }, T('{n} minutes', { n: m }))))),
+      cell(T('Currency'), h('select', { onchange: (e) => { S.currency.code = e.target.value; if (e.target.value === 'USD') S.currency.rate = 1; save(); renderSettings(); } },
         CURRENCIES.map((c) => h('option', { value: c, selected: S.currency.code === c ? 'selected' : null }, c)))),
       S.currency.code !== 'USD' ? cell('1 USD =', num(S.currency.rate, (v) => { S.currency.rate = v || 1; save(); })) : null,
-    ], S.currency.code !== 'USD' ? `Vendors bill in US dollars. Type today’s rate to show ${S.currency.code}; it isn’t fetched automatically.` : null),
-    section(null, [h('button', { class: 'cell tap', onclick: () => startWizard('pick') }, h('span', { class: 'name' }, 'Run setup again'), h('span', { class: 'chev' }, icon('chev')))]),
+    ], S.currency.code !== 'USD' ? T('Vendors bill in US dollars. Type today’s rate to show {code}; it isn’t fetched automatically.', { code: S.currency.code }) : null),
+    section(T('Language'), [cell(T('Language'), h('select', { onchange: (e) => { S.language = e.target.value; applyLanguage(); save(true).then(() => render()); } },
+      [['auto', T('System default')], ...window.I18n.LANGUAGES].map(([v, l]) => h('option', { value: v, selected: (S.language || 'auto') === v ? 'selected' : null }, l))))]),
+    section(null, [h('button', { class: 'cell tap', onclick: () => startWizard('pick') }, h('span', { class: 'name' }, T('Run setup again')), h('span', { class: 'chev' }, icon('chev')))]),
   ];
 }
 
@@ -614,10 +632,10 @@ function servicesTab() {
       h('span', { class: 'name', title: p.name }, p.name), h('span', { class: 'status' }, statusText(p)), h('span', { class: 'chev' }, icon('chev'))));
   return [
     rows.length
-      ? section('Your services', rows)
-      : section('Your services', [h('div', { class: 'cell' }, h('span', { class: 'hint' }, 'None yet.'))]),
-    section(null, [h('button', { class: 'cell tap', onclick: () => startWizard('pick', { from: { view: 'settings' } }) }, h('span', { class: 'name' }, 'Add a service…'), h('span', { class: 'chev' }, icon('chev')))],
-      'Gemini, Groq, Perplexity, Mistral, Cohere and Muse don’t offer a usage API for a simple key yet. Add them as “Other” and type the numbers in.'),
+      ? section(T('Your services'), rows)
+      : section(T('Your services'), [h('div', { class: 'cell' }, h('span', { class: 'hint' }, T('None yet.')))]),
+    section(null, [h('button', { class: 'cell tap', onclick: () => startWizard('pick', { from: { view: 'settings' } }) }, h('span', { class: 'name' }, T('Add a service…')), h('span', { class: 'chev' }, icon('chev')))],
+      T('Gemini, Groq, Perplexity, Mistral, Cohere and Muse don’t offer a usage API for a simple key yet. Add them as “Other” and type the numbers in.')),
     subscriptionsSection(),
   ];
 }
@@ -636,87 +654,87 @@ function connectionRows(p, t) {
     return [
       // One "left today" box per credit; typing a new number restarts that credit from today.
       ...(credits
-        ? (p.gauge.grants?.length ? p.gauge.grants : [{ label: 'Prepaid credits', amount: null, asOf: today, expires: null }]).map((gr, i, all) =>
-            cell(all.length > 1 ? `${gr.label || `Credit ${i + 1}`} left (USD)` : 'Credit left (USD)', num(gr.amount, (v) => {
+        ? (p.gauge.grants?.length ? p.gauge.grants : [{ label: T('Prepaid credits'), amount: null, asOf: today, expires: null }]).map((gr, i, all) =>
+            cell(all.length > 1 ? T('{credit} left (USD)', { credit: gr.label || T('Credit {n}', { n: i + 1 }) }) : T('Credit left (USD)'), num(gr.amount, (v) => {
               const list = p.gauge.grants?.length ? p.gauge.grants : [gr];
               list[i] = { ...list[i], amount: v, asOf: today };
               delete list[i].received;
               p.gauge.grants = list;
               p.options.manualAsOf = today; save();
             })))
-        : [cell('Spent this month (USD)', num(p.options.manualSpent, (v) => { p.options.manualSpent = v; p.options.manualAsOf = today; save(); }))]),
-      t.billingUrl ? h('button', { class: 'cell tap', onclick: () => widget.openLink(t.billingUrl) }, h('span', { class: 'name' }, `${t.billingLabel || `Open ${t.name} billing`} ↗`)) : null,
-      t.keyLabel ? h('button', { class: 'cell tap', onclick: () => { setupState[p.id] = { useKey: true }; startWizard('connect', { queue: [p.id], from: { view: 'settings', detailId: p.id } }); } }, h('span', { class: 'name' }, 'Use a management key instead')) : null,
+        : [cell(T('Spent this month (USD)'), num(p.options.manualSpent, (v) => { p.options.manualSpent = v; p.options.manualAsOf = today; save(); }))]),
+      t.billingUrl ? h('button', { class: 'cell tap', onclick: () => widget.openLink(t.billingUrl) }, h('span', { class: 'name' }, `${t.billingLabel || T('Open {name} billing', { name: t.name })} ↗`)) : null,
+      t.keyLabel ? h('button', { class: 'cell tap', onclick: () => { setupState[p.id] = { useKey: true }; startWizard('connect', { queue: [p.id], from: { view: 'settings', detailId: p.id } }); } }, h('span', { class: 'name' }, T('Use a management key instead'))) : null,
     ];
   }
   if (!t.keyLabel) {
-    return [cell('Spent so far (USD)', num(p.options.manualSpent, (v) => { p.options.manualSpent = v; save(); }))];
+    return [cell(T('Spent so far (USD)'), num(p.options.manualSpent, (v) => { p.options.manualSpent = v; save(); }))];
   }
   const has = S.keys[p.id];
   return [
     h('div', { class: 'cell' }, h('span', { class: 'lbl' }, t.keyLabel),
-      has ? h('span', { class: 'status ok' }, 'Connected') : h('button', { class: 'link', onclick: () => startWizard('connect', { queue: [p.id], from: { view: 'settings', detailId: p.id } }) }, 'Connect…')),
-    t.teamUrl ? cell('Team ID', h('input', { type: 'text', value: p.options.teamId || '', placeholder: 'Automatic', onchange: (e) => { p.options.teamId = e.target.value.trim(); save(); } })) : null,
+      has ? h('span', { class: 'status ok' }, T('Connected')) : h('button', { class: 'link', onclick: () => startWizard('connect', { queue: [p.id], from: { view: 'settings', detailId: p.id } }) }, T('Connect…'))),
+    t.teamUrl ? cell(T('Team ID'), h('input', { type: 'text', value: p.options.teamId || '', placeholder: T('Automatic'), onchange: (e) => { p.options.teamId = e.target.value.trim(); save(); } })) : null,
     t.extraField ? cell(t.extraField.label, h('input', { type: 'text', value: p.options[t.extraField.key] || '', placeholder: t.extraField.placeholder || '', onchange: (e) => { p.options[t.extraField.key] = e.target.value.trim(); save(); } })) : null,
-    has ? h('button', { class: 'cell tap', onclick: async () => { S = await widget.removeKey(p.id); renderSettings(); } }, h('span', { class: 'name high-text' }, 'Remove key')) : null,
+    has ? h('button', { class: 'cell tap', onclick: async () => { S = await widget.removeKey(p.id); renderSettings(); } }, h('span', { class: 'name high-text' }, T('Remove key'))) : null,
   ];
 }
 
 function gaugeSections(p, t) {
   const g = p.gauge;
   if (t.kind === 'balance') {
-    return [section('Gauge', [cell('Full tank (account currency)', num(g.apiStartAmount, (v) => { g.apiStartAmount = v; save(); }, { placeholder: 'Auto' }))],
-      `The balance comes from ${t.name}. The bar drains as you use it.`)];
+    return [section(T('Gauge'), [cell(T('Full tank (account currency)'), num(g.apiStartAmount, (v) => { g.apiStartAmount = v; save(); }, { placeholder: T('Auto') }))],
+      T('The balance comes from {name}. The bar drains as you use it.', { name: t.name }))];
   }
-  if (t.kind === 'quota') return [section('Gauge', [h('div', { class: 'cell' }, h('span', { class: 'hint' }, `Your plan allowance and reset date come from ${t.name}.`))])];
+  if (t.kind === 'quota') return [section(T('Gauge'), [h('div', { class: 'cell' }, h('span', { class: 'hint' }, T('Your plan allowance and reset date come from {name}.', { name: t.name })))])];
   // Same words as the setup wizard's question.
-  const rows = [h('div', { class: 'cell stack' }, h('span', { class: 'lbl' }, `How do you pay ${t.name}?`),
-    seg([['spend', 'Monthly bill'], ['credits', 'Prepaid credits']], g.mode, (v) => { g.mode = v; save(); renderSettings(); }, 'How you pay', false))];
+  const rows = [h('div', { class: 'cell stack' }, h('span', { class: 'lbl' }, T('How do you pay {name}?', { name: t.name })),
+    seg([['spend', T('Monthly bill')], ['credits', T('Prepaid credits')]], g.mode, (v) => { g.mode = v; save(); renderSettings(); }, T('How you pay'), false))];
   // Typed-in numbers: the amount lives under Connection, so there's nothing else to set here.
   if (p.options?.manual) {
-    return [section('Gauge', [h('div', { class: 'cell stack' }, h('span', { class: 'lbl' }, `How do you pay ${t.name}?`),
-      seg([['spend', 'Monthly bill'], ['credits', 'Prepaid credits']], g.mode, (v) => {
+    return [section(T('Gauge'), [h('div', { class: 'cell stack' }, h('span', { class: 'lbl' }, T('How do you pay {name}?', { name: t.name })),
+      seg([['spend', T('Monthly bill')], ['credits', T('Prepaid credits')]], g.mode, (v) => {
         g.mode = v;
-        if (v === 'credits') { g.source = 'manual'; g.grants = g.grants?.length ? g.grants : [creditGrant(null, todayYmd(), null, 'Prepaid credits')]; }
+        if (v === 'credits') { g.source = 'manual'; g.grants = g.grants?.length ? g.grants : [creditGrant(null, todayYmd(), null, T('Prepaid credits'))]; }
         save(); renderSettings();
-      }, 'How you pay', false))]), g.mode === 'credits' ? creditsDone(p) : null].filter(Boolean);
+      }, T('How you pay'), false))]), g.mode === 'credits' ? creditsDone(p) : null].filter(Boolean);
   }
   const out = [];
   if (g.mode === 'spend') {
-    rows.push(cell('Monthly limit (USD)', num(g.limit, (v) => { g.limit = v; save(); }, { placeholder: 'None' })));
-    out.push(section('Gauge', rows, 'The bar fills toward your limit and warns at 75% and 90%.'));
-    out.push(section(null, [h('button', { class: 'cell tap', onclick: () => startCredits(p) }, h('span', { class: 'name' }, h('span', { class: 'link' }, 'Add credits…')))],
-      'Got free or prepaid credits? Add them and the bar drains as you use them.'));
+    rows.push(cell(T('Monthly limit (USD)'), num(g.limit, (v) => { g.limit = v; save(); }, { placeholder: T('None') })));
+    out.push(section(T('Gauge'), rows, T('The bar fills toward your limit and warns at 75% and 90%.')));
+    out.push(section(null, [h('button', { class: 'cell tap', onclick: () => startCredits(p) }, h('span', { class: 'name' }, h('span', { class: 'link' }, T('Add credits…'))))],
+      T('Got free or prepaid credits? Add them and the bar drains as you use them.')));
   } else {
-    if (t.hasBalanceApi) rows.push(cell(`Balance from ${t.name}`, sw(g.source === 'api', (v) => { g.source = v ? 'api' : 'manual'; save(); renderSettings(); })));
-    out.push(section('Gauge', rows));
+    if (t.hasBalanceApi) rows.push(cell(T('Balance from {name}', { name: t.name }), sw(g.source === 'api', (v) => { g.source = v ? 'api' : 'manual'; save(); renderSettings(); })));
+    out.push(section(T('Gauge'), rows));
     if (!(g.source === 'api' && t.hasBalanceApi)) {
       g.grants = g.grants || [];
       const prods = window.Credits.productsFor(p.type);
       const grants = g.grants.map((gr, i) => {
         const set = (k) => (e) => { gr[k] = e.target.value || null; save(); };
         const setReceived = (e) => { gr.received = e.target.value || todayYmd(); gr.asOf = dayBefore(gr.received); save(); };
-        const name = gr.label || `Credit ${i + 1}`;
+        const name = gr.label || T('Credit {n}', { n: i + 1 });
         const lbl = (text) => h('span', { class: 'lbl' }, text);
         const date = (key, label) => h('input', { type: 'date', value: gr[key] || '', 'aria-label': label, oninput: set(key), onchange: set(key) });
         const monthly = gr.repeat === 'monthly';
         const rows = monthly
-          ? [lbl('Each month (USD)'), num(gr.total, (v) => { gr.total = v; save(); }, { 'aria-label': 'Monthly amount in US dollars' }),
-             lbl('Refills on'), date('renewOn', 'Next refill date'),
-             lbl('Left (USD)'), num(gr.amount, (v) => { gr.amount = v; if (v != null) gr.asOf = gr.asOf || todayYmd(); save(); }, { 'aria-label': 'Amount left in US dollars', placeholder: 'Full' }),
-             lbl('As of'), date('asOf', 'As of date')]
+          ? [lbl(T('Each month (USD)')), num(gr.total, (v) => { gr.total = v; save(); }, { 'aria-label': T('Monthly amount in US dollars') }),
+             lbl(T('Refills on')), date('renewOn', T('Next refill date')),
+             lbl(T('Left (USD)')), num(gr.amount, (v) => { gr.amount = v; if (v != null) gr.asOf = gr.asOf || todayYmd(); save(); }, { 'aria-label': T('Amount left in US dollars'), placeholder: T('Full') }),
+             lbl(T('As of')), date('asOf', T('As of date'))]
           : [...(gr.received
-              ? [lbl('Amount (USD)'), num(gr.amount, (v) => { gr.amount = v; save(); }, { 'aria-label': 'Credit amount in US dollars' }),
-                 lbl('Received'), h('input', { type: 'date', value: gr.received, 'aria-label': 'Date received', oninput: setReceived, onchange: setReceived })]
-              : [lbl('Amount left (USD)'), num(gr.amount, (v) => { gr.amount = v; save(); }, { 'aria-label': 'Amount left in US dollars' }),
-                 lbl('As of'), date('asOf', 'As of date')]),
-             lbl('Expires'), date('expires', 'Expiry date')];
+              ? [lbl(T('Amount (USD)')), num(gr.amount, (v) => { gr.amount = v; save(); }, { 'aria-label': T('Credit amount in US dollars') }),
+                 lbl(T('Received')), h('input', { type: 'date', value: gr.received, 'aria-label': T('Date received'), oninput: setReceived, onchange: setReceived })]
+              : [lbl(T('Amount left (USD)')), num(gr.amount, (v) => { gr.amount = v; save(); }, { 'aria-label': T('Amount left in US dollars') }),
+                 lbl(T('As of')), date('asOf', T('As of date'))]),
+             lbl(T('Expires')), date('expires', T('Expiry date'))];
         return h('div', { class: 'grant', role: 'group', 'aria-label': name },
           h('div', { class: 'gl' },
-            h('input', { type: 'text', value: gr.label || '', placeholder: 'Name, e.g. Monthly API credit', 'aria-label': 'Credit name', oninput: set('label'), onchange: set('label') }),
-            iconBtn('close', `Remove ${name}`, () => { g.grants.splice(i, 1); save(); renderSettings(); })),
+            h('input', { type: 'text', value: gr.label || '', placeholder: T('Name, e.g. Monthly API credit'), 'aria-label': T('Credit name'), oninput: set('label'), onchange: set('label') }),
+            iconBtn('close', T('Remove {name}', { name }), () => { g.grants.splice(i, 1); save(); renderSettings(); })),
           ...rows,
-          lbl('Refills every month'), sw(monthly, (v) => {
+          lbl(T('Refills every month')), sw(monthly, (v) => {
             if (v) {
               gr.repeat = 'monthly';
               gr.total = gr.total ?? gr.amount;
@@ -727,18 +745,18 @@ function gaugeSections(p, t) {
               gr.expires = gr.expires || null;
             }
             save(); renderSettings();
-          }, 'Refills every month'),
-          prods ? lbl('Usable in Claude Code') : null,
-          prods ? sw(!Array.isArray(gr.covers) || gr.covers.includes('claude_code'), (v) => { if (v) delete gr.covers; else gr.covers = [...prods.api]; save(); }, 'Usable in Claude Code') : null);
+          }, T('Refills every month')),
+          prods ? lbl(T('Usable in Claude Code')) : null,
+          prods ? sw(!Array.isArray(gr.covers) || gr.covers.includes('claude_code'), (v) => { if (v) delete gr.covers; else gr.covers = [...prods.api]; save(); }, T('Usable in Claude Code')) : null);
       });
-      if (g.grants.length) grants.push(h('button', { class: 'cell tap', onclick: () => startCredits(p, { match: true }) }, h('span', { class: 'name' }, h('span', { class: 'link' }, 'Match billing page…'))));
-      if (t.billingUrl) grants.push(h('button', { class: 'cell tap', onclick: () => widget.openLink(t.billingUrl) }, h('span', { class: 'name' }, `${t.billingLabel || `Open ${t.name} billing`} ↗`)));
+      if (g.grants.length) grants.push(h('button', { class: 'cell tap', onclick: () => startCredits(p, { match: true }) }, h('span', { class: 'name' }, h('span', { class: 'link' }, T('Match billing page…')))));
+      if (t.billingUrl) grants.push(h('button', { class: 'cell tap', onclick: () => widget.openLink(t.billingUrl) }, h('span', { class: 'name' }, `${t.billingLabel || T('Open {name} billing', { name: t.name })} ↗`)));
       if (t.usageUrl) grants.push(h('button', { class: 'cell tap', onclick: () => widget.openLink(t.usageUrl) }, h('span', { class: 'name' }, `${t.usageLabel} ↗`)));
       grants.push(h('button', { class: 'cell tap', onclick: () => { g.grants.push(creditGrant(null, todayYmd(), null, '')); save(); renderSettings(); } },
-        h('span', { class: 'name', style: null }, h('span', { class: 'link' }, 'Add credit'))));
-      out.push(section('Credits', grants, prods
-        ? 'Enter each credit from the billing page. Spend comes off the credit that expires first, and only credits usable in Claude Code pay for Claude Code. Changes save as you type.'
-        : 'Enter each credit from the vendor’s billing page. Spend from the day it was received comes off the credit that expires first. Changes save as you type.'));
+        h('span', { class: 'name', style: null }, h('span', { class: 'link' }, T('Add credit')))));
+      out.push(section(T('Credits'), grants, prods
+        ? T('Enter each credit from the billing page. Spend comes off the credit that expires first, and only credits usable in Claude Code pay for Claude Code. Changes save as you type.')
+        : T('Enter each credit from the vendor’s billing page. Spend from the day it was received comes off the credit that expires first. Changes save as you type.')));
       out.push(creditsDone(p));
     }
   }
@@ -747,47 +765,47 @@ function gaugeSections(p, t) {
 
 function showSection(p) {
   const opt = (k, label) => h('label', {}, h('input', { type: 'checkbox', checked: p.show[k], onchange: (e) => { p.show[k] = e.target.checked; save(); } }), label);
-  const rows = [h('div', { class: 'checks' }, opt('gauge', 'Bar'), opt('forecast', 'Forecast'), opt('daysLeft', 'Days left'), opt('burn', 'Hourly pace'), opt('breakdown', 'Top items'), opt('chart', '14-day chart'))];
+  const rows = [h('div', { class: 'checks' }, opt('gauge', T('Bar')), opt('forecast', T('Forecast')), opt('daysLeft', T('Days left')), opt('burn', T('Hourly pace')), opt('breakdown', T('Top items')), opt('chart', T('14-day chart')))];
   if (p.type !== 'manual') {
-    rows.push(cell('Split by', h('select', { onchange: (e) => { p.options.breakdown = e.target.value; save(); } },
-      [['model', 'Model'], ['project', p.type === 'anthropic' ? 'Workspace' : 'Project'], ['key', 'API key']]
+    rows.push(cell(T('Split by'), h('select', { onchange: (e) => { p.options.breakdown = e.target.value; save(); } },
+      [['model', T('Model')], ['project', p.type === 'anthropic' ? T('Workspace') : T('Project')], ['key', T('API key')]]
         .filter(([v]) => !(p.type === 'xai' && v === 'project'))
         .map(([v, l]) => h('option', { value: v, selected: (p.options.breakdown || 'model') === v ? 'selected' : null }, l)))));
   }
-  return section('Show', rows);
+  return section(T('Show'), rows);
 }
 
 function platformDetail(p) {
   const t = S.types[p.type] || {};
   return [
     section(null, [
-      cell('Show in widget', sw(p.enabled, (v) => { p.enabled = v; save(); })),
-      cell('Name', h('input', { type: 'text', value: p.name, onchange: (e) => { p.name = e.target.value.slice(0, 40) || p.name; save(); renderHeader(); } })),
+      cell(T('Show in widget'), sw(p.enabled, (v) => { p.enabled = v; save(); })),
+      cell(T('Name'), h('input', { type: 'text', value: p.name, onchange: (e) => { p.name = e.target.value.slice(0, 40) || p.name; save(); renderHeader(); } })),
     ], t.label),
-    section('Connection', connectionRows(p, t)),
+    section(T('Connection'), connectionRows(p, t)),
     ...gaugeSections(p, t),
     showSection(p),
     budgetSection(p),
-    section(null, [h('button', { class: 'cell tap', onclick: async () => { S = await widget.removePlatform(p.id); detailId = null; renderSettings(); } }, h('span', { class: 'name high-text' }, 'Remove service'))]),
+    section(null, [h('button', { class: 'cell tap', onclick: async () => { S = await widget.removePlatform(p.id); detailId = null; renderSettings(); } }, h('span', { class: 'name high-text' }, T('Remove service')))]),
   ];
 }
 
 function alertsTab() {
   const a = S.alerts;
   return [
-    section('Limits and credits', [cell('Near a limit or low on credit', sw(a.limits, (v) => { a.limits = v; save(); }))], 'At 75% and 90% of a limit, and when 25% and 10% of credit is left.'),
-    section('Expiring credits', [
-      cell('Before credits expire', sw(a.expiry, (v) => { a.expiry = v; save(); })),
-      cell('Days before', num(a.expiryDays, (v) => { a.expiryDays = v || 7; save(); })),
-      cell('Credit that would go unused', sw(a.waste !== false, (v) => { a.waste = v; save(); })),
-    ], 'Unused credit: when, at your current pace, some of a credit would expire or be lost at its monthly refill. Within two weeks of the date, every few days at most.'),
-    section('Budgets', [cell('At 80% and 100% of a budget', sw(a.budgets !== false, (v) => { a.budgets = v; save(); }))],
-      'Set budgets for a key, project or model in Settings › Services.'),
-    section('Spending spikes', [
-      cell('When spend per hour jumps', sw(a.spikes, (v) => { a.spikes = v; save(); })),
-      cell('Times your usual rate', num(a.spikeFactor, (v) => { a.spikeFactor = v || 3; save(); })),
-      cell('At least (USD per hour)', num(a.spikeMinPerHour, (v) => { a.spikeMinPerHour = v || 1; save(); })),
-    ], `Shown as ${OSNAME === 'Windows' ? 'Windows' : 'system'} notifications, once a day at most. Vendors report costs a few hours late, so keep a spend limit in each vendor’s console too.`),
+    section(T('Limits and credits'), [cell(T('Near a limit or low on credit'), sw(a.limits, (v) => { a.limits = v; save(); }))], T('At 75% and 90% of a limit, and when 25% and 10% of credit is left.')),
+    section(T('Expiring credits'), [
+      cell(T('Before credits expire'), sw(a.expiry, (v) => { a.expiry = v; save(); })),
+      cell(T('Days before'), num(a.expiryDays, (v) => { a.expiryDays = v || 7; save(); })),
+      cell(T('Credit that would go unused'), sw(a.waste !== false, (v) => { a.waste = v; save(); })),
+    ], T('Unused credit: when, at your current pace, some of a credit would expire or be lost at its monthly refill. Within two weeks of the date, every few days at most.')),
+    section(T('Budgets'), [cell(T('At 80% and 100% of a budget'), sw(a.budgets !== false, (v) => { a.budgets = v; save(); }))],
+      T('Set budgets for a key, project or model in Settings › Services.')),
+    section(T('Spending spikes'), [
+      cell(T('When spend per hour jumps'), sw(a.spikes, (v) => { a.spikes = v; save(); })),
+      cell(T('Times your usual rate'), num(a.spikeFactor, (v) => { a.spikeFactor = v || 3; save(); })),
+      cell(T('At least (USD per hour)'), num(a.spikeMinPerHour, (v) => { a.spikeMinPerHour = v || 1; save(); })),
+    ], T('Shown as notifications, once a day at most. Vendors report costs a few hours late, so keep a spend limit in each vendor’s console too.')),
   ];
 }
 
@@ -795,42 +813,42 @@ function updateRows() {
   const a = S.about || {};
   const up = a.update || {};
   const busy = up.status === 'checking' || up.status === 'downloading';
-  const check = h('button', { class: 'btn', disabled: busy ? true : null, onclick: async () => { mergeFromApp(await widget.checkForUpdates()); renderSettings(); } }, busy ? (up.status === 'downloading' ? 'Downloading…' : 'Checking…') : 'Check for updates');
+  const check = h('button', { class: 'btn', disabled: busy ? true : null, onclick: async () => { mergeFromApp(await widget.checkForUpdates()); renderSettings(); } }, busy ? (up.status === 'downloading' ? T('Downloading…') : T('Checking…')) : T('Check for updates'));
   const action = up.status === 'ready'
-    ? h('button', { class: 'btn primary', onclick: () => widget.installUpdate() }, 'Restart to update')
+    ? h('button', { class: 'btn primary', onclick: () => widget.installUpdate() }, T('Restart to update'))
     : up.status === 'available'
-    ? h('button', { class: 'btn primary', onclick: () => widget.openLink(`${a.releasesUrl}/latest`) }, 'Download')
+    ? h('button', { class: 'btn primary', onclick: () => widget.openLink(`${a.releasesUrl}/latest`) }, T('Download'))
     : check;
-  const status = up.message || (a.canAutoUpdate ? 'Updates download in the background.' : '');
-  const rows = [h('div', { class: 'cell stack update-cell' }, h('span', { class: up.status === 'error' ? 'high-text' : '' }, status || `You have version ${a.version || '?'}.`), action)];
-  rows.push(cell(a.canAutoUpdate ? 'Update automatically' : 'Check automatically', sw(S.autoUpdate !== false, (v) => { S.autoUpdate = v; save(); })));
+  const status = up.message || (a.canAutoUpdate ? T('Updates download in the background.') : '');
+  const rows = [h('div', { class: 'cell stack update-cell' }, h('span', { class: up.status === 'error' ? 'high-text' : '' }, status || T('You have version {version}.', { version: a.version || '?' })), action)];
+  rows.push(cell(a.canAutoUpdate ? T('Update automatically') : T('Check automatically'), sw(S.autoUpdate !== false, (v) => { S.autoUpdate = v; save(); })));
   const foot = a.canAutoUpdate
-    ? 'New versions install themselves when you restart Tokentank.'
-    : 'This copy (zip or portable) can’t update itself. Download the new version when one is out, or install Tokentank once with the installer and later updates install themselves.';
-  return section('Updates', rows, foot);
+    ? T('New versions install themselves when you restart Tokentank.')
+    : T('This copy (zip or portable) can’t update itself. Download the new version when one is out, or install Tokentank once with the installer and later updates install themselves.');
+  return section(T('Updates'), rows, foot);
 }
 function aboutTab() {
   const a = S.about || {};
   return [
     section(null, [h('div', { class: 'about-head' }, h('img', { src: '../../assets/icon.png', alt: '' }),
-      h('div', {}, h('div', { class: 'about-name' }, 'Tokentank'), h('div', { class: 'hint' }, `Version ${a.version || '?'}${S.demo ? ' · Demo' : ''}`)))],
-      'AI spend and credits, always on top. Free and open source under the MIT licence.'),
+      h('div', {}, h('div', { class: 'about-name' }, 'Tokentank'), h('div', { class: 'hint' }, T('Version {version}', { version: a.version || '?' }) + (S.demo ? T(' · Demo') : ''))))],
+      T('AI spend and credits, always on top. Free and open source under the MIT licence.')),
     updateRows(),
-    section('Privacy', [h('div', { class: 'cell' }, h('span', { class: 'hint' }, 'Keys are encrypted on this computer and only sent to each vendor’s own API. No accounts, no tracking, no servers of ours.'))]),
+    section(T('Privacy'), [h('div', { class: 'cell' }, h('span', { class: 'hint' }, T('Keys are encrypted on this computer and only sent to each vendor’s own API. No accounts, no tracking, no servers of ours.')))]),
     section(null, [
-      h('button', { class: 'cell tap', onclick: () => widget.openLink(a.repoUrl) }, h('span', { class: 'name' }, 'Source code on GitHub'), h('span', { class: 'chev' }, icon('chev'))),
-      h('button', { class: 'cell tap', onclick: () => widget.openLink(`${a.repoUrl}/issues`) }, h('span', { class: 'name' }, 'Report a problem'), h('span', { class: 'chev' }, icon('chev'))),
+      h('button', { class: 'cell tap', onclick: () => widget.openLink(a.repoUrl) }, h('span', { class: 'name' }, T('Source code on GitHub')), h('span', { class: 'chev' }, icon('chev'))),
+      h('button', { class: 'cell tap', onclick: () => widget.openLink(`${a.repoUrl}/issues`) }, h('span', { class: 'name' }, T('Report a problem')), h('span', { class: 'chev' }, icon('chev'))),
     ]),
   ];
 }
 
 function renderSettings() {
   const el = $('#settings');
-  const TABS = [['widget', 'General'], ['platforms', 'Services'], ['alerts', 'Alerts'], ['about', 'About']];
+  const TABS = [['widget', T('General')], ['platforms', T('Services')], ['alerts', T('Alerts')], ['about', T('About')]];
   const tabs = detailId
     ? null
     : h('div', {
-        class: 'segmented', role: 'tablist', 'aria-label': 'Settings sections',
+        class: 'segmented', role: 'tablist', 'aria-label': T('Settings sections'),
         onkeydown: (e) => {
           if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
           const i = TABS.findIndex(([k]) => k === tab);
@@ -858,30 +876,31 @@ function subscriptionsRow() {
   const { total, skipped } = window.Budgets.subscriptionsUSD(subs, S.currency);
   return h('button', { class: 'row subs', onclick: () => { tab = 'platforms'; detailId = null; setView('settings'); requestAnimationFrame(() => document.getElementById('subs-section')?.scrollIntoView({ block: 'start' })); } },
     h('span', { class: 'subs-text' },
-      h('span', { class: 'name' }, 'Subscriptions'),
-      h('span', { class: 'sub' }, subs.map((x) => x.name || 'Plan').join(', ') + (skipped ? ` · ${skipped} not counted (other currency)` : ''))),
-    h('span', { class: 'amount' }, money(total, null, true), h('span', { class: 'unit' }, ' a month')));
+      h('span', { class: 'name' }, T('Subscriptions')),
+      h('span', { class: 'sub' }, subs.map((x) => x.name || T('Plan')).join(T(', ')) + (skipped ? T(' · {n} not counted (other currency)', { n: skipped }) : ''))),
+    h('span', { class: 'amount' }, money(total, null, true), h('span', { class: 'unit' }, T(' a month'))));
 }
 function subscriptionsSection() {
   S.subscriptions = S.subscriptions || [];
-  const rows = S.subscriptions.map((x, i) => h('div', { class: 'grant', role: 'group', 'aria-label': x.name || `Subscription ${i + 1}` },
+  const rows = S.subscriptions.map((x, i) => h('div', { class: 'grant', role: 'group', 'aria-label': x.name || T('Subscription {n}', { n: i + 1 }) },
     h('div', { class: 'gl' },
-      h('input', { type: 'text', value: x.name || '', placeholder: 'e.g. Claude Max', 'aria-label': 'Subscription name', oninput: (e) => { x.name = e.target.value.slice(0, 40); save(); }, onchange: () => renderHeader() }),
-      iconBtn('close', `Remove ${x.name || 'subscription'}`, () => { S.subscriptions.splice(i, 1); save(); renderSettings(); })),
-    h('span', { class: 'lbl' }, 'Each month'),
+      h('input', { type: 'text', value: x.name || '', placeholder: T('e.g. {example}', { example: 'Claude Max' }), 'aria-label': T('Subscription name'), oninput: (e) => { x.name = e.target.value.slice(0, 40); save(); }, onchange: () => renderHeader() }),
+      iconBtn('close', x.name ? T('Remove {name}', { name: x.name }) : T('Remove subscription'), () => { S.subscriptions.splice(i, 1); save(); renderSettings(); })),
+    h('span', { class: 'lbl' }, T('Each month')),
     h('div', { class: 'money-in' },
-      num(x.amount, (v) => { x.amount = v; save(); }, { 'aria-label': 'Monthly price' }),
-      h('select', { 'aria-label': 'Currency', onchange: (e) => { x.currency = e.target.value; save(); } },
+      num(x.amount, (v) => { x.amount = v; save(); }, { 'aria-label': T('Monthly price') }),
+      h('select', { 'aria-label': T('Currency'), onchange: (e) => { x.currency = e.target.value; save(); } },
         subCurrencies().map((c) => h('option', { value: c, selected: (x.currency || 'USD') === c ? 'selected' : null }, c))))));
   rows.push(h('button', { class: 'cell tap', onclick: () => { S.subscriptions.push({ name: '', amount: null, currency: S.currency.code || 'USD' }); save(); renderSettings(); requestAnimationFrame(() => { const all = $('#settings').querySelectorAll('#subs-section .grant input[type="text"]'); all[all.length - 1]?.focus(); }); } },
-    h('span', { class: 'name' }, h('span', { class: 'link' }, 'Add subscription'))));
-  const sec = section('Subscriptions', rows, `Flat monthly plans, such as Claude Max, ChatGPT Plus or SuperGrok. Type what you pay; the full amount counts in this month’s total.${S.currency.code !== 'USD' ? ` Amounts in ${S.currency.code} use the rate in General.` : ''}`);
+    h('span', { class: 'name' }, h('span', { class: 'link' }, T('Add subscription')))));
+  const sec = section(T('Subscriptions'), rows, T('Flat monthly plans, such as Claude Max, ChatGPT Plus or SuperGrok. Type what you pay; the full amount counts in this month’s total.') + (S.currency.code !== 'USD' ? T(' Amounts in {code} use the rate in General.', { code: S.currency.code }) : ''));
   sec.id = 'subs-section';
   return sec;
 }
 
 // ---------- budgets ----------
-const SPLIT_NAMES = { model: 'model', project: 'project', key: 'API key' };
+const SPLIT_NAMES = { model: N('model'), project: N('project'), key: N('API key') };
+const splitName = (by) => T(SPLIT_NAMES[by] || SPLIT_NAMES.model);
 function budgetSection(p) {
   const t = S.types[p.type] || {};
   if (t.kind !== 'spend' || p.options?.manual) return null;
@@ -891,24 +910,24 @@ function budgetSection(p) {
   const rows = p.budgets.map((b, i) => {
     const mine = (b.by || 'model') === by;
     const choices = [...new Set([...(b.label ? [b.label] : []), ...labels])];
-    return h('div', { class: 'grant', role: 'group', 'aria-label': `Budget for ${b.label || 'an item'}` },
+    return h('div', { class: 'grant', role: 'group', 'aria-label': b.label ? T('Budget for {name}', { name: b.label }) : T('Budget for an item') },
       h('div', { class: 'gl' },
         mine
-          ? h('select', { 'aria-label': `Which ${SPLIT_NAMES[by]}`, onchange: (e) => { b.label = e.target.value; save(); } },
-              [h('option', { value: '', disabled: 'disabled', selected: b.label ? null : 'selected' }, `Choose a ${SPLIT_NAMES[by]}`),
+          ? h('select', { 'aria-label': T('Which {thing}', { thing: splitName(by) }), onchange: (e) => { b.label = e.target.value; save(); } },
+              [h('option', { value: '', disabled: 'disabled', selected: b.label ? null : 'selected' }, T('Choose a {thing}', { thing: splitName(by) })),
                ...choices.map((l) => h('option', { value: l, selected: b.label === l ? 'selected' : null }, l))])
-          : h('span', { class: 'name' }, b.label || 'Budget'),
-        iconBtn('close', `Remove budget for ${b.label || 'this item'}`, () => { p.budgets.splice(i, 1); save(); renderSettings(); })),
+          : h('span', { class: 'name' }, b.label || T('Budget')),
+        iconBtn('close', b.label ? T('Remove budget for {name}', { name: b.label }) : T('Remove budget for this item'), () => { p.budgets.splice(i, 1); save(); renderSettings(); })),
       ...(mine
-        ? [h('span', { class: 'lbl' }, 'Budget (USD)'), num(b.amount, (v) => { b.amount = v; save(); }, { 'aria-label': 'Budget in US dollars' }),
-           h('div', { class: 'span-all' }, seg([['week', 'Per week'], ['month', 'Per month']], b.period || 'week', (v) => { b.period = v; save(); renderSettings(); }, 'Budget period', false))]
-        : [h('span', { class: 'hint span-all' }, `Works when Split by is set to ${SPLIT_NAMES[b.by || 'model']}.`)]));
+        ? [h('span', { class: 'lbl' }, T('Budget (USD)')), num(b.amount, (v) => { b.amount = v; save(); }, { 'aria-label': T('Budget in US dollars') }),
+           h('div', { class: 'span-all' }, seg([['week', T('Per week')], ['month', T('Per month')]], b.period || 'week', (v) => { b.period = v; save(); renderSettings(); }, T('Budget period'), false))]
+        : [h('span', { class: 'hint span-all' }, T('Works when Split by is set to {thing}.', { thing: splitName(b.by || 'model') }))]));
   });
   rows.push(h('button', { class: 'cell tap', disabled: labels.length ? null : true, onclick: () => { p.budgets.push({ by, label: labels[0] || '', amount: null, period: 'week' }); save(); renderSettings(); } },
-    h('span', { class: 'name' }, h('span', { class: 'link' }, `Add a budget for a ${SPLIT_NAMES[by]}`))));
-  return section('Budgets', rows, labels.length
-    ? `A weekly or monthly budget for one ${SPLIT_NAMES[by]}, with an alert at 80% and 100%. Change Split by above to budget a different kind of item${p.type === 'anthropic' ? ' (Claude Code has its own workspace, under Project)' : ''}. Weeks start on Monday (UTC).`
-    : 'Budgets can be set once Tokentank has numbers for this service.');
+    h('span', { class: 'name' }, h('span', { class: 'link' }, T('Add a budget for a {thing}', { thing: splitName(by) })))));
+  return section(T('Budgets'), rows, labels.length
+    ? T('A weekly or monthly budget for one {thing}, with an alert at 80% and 100%. Change Split by above to budget a different kind of item.', { thing: splitName(by) }) + (p.type === 'anthropic' ? T(' Claude Code has its own workspace, under Workspace.') : '') + T(' Weeks start on Monday (UTC).')
+    : T('Budgets can be set once Tokentank has numbers for this service.'));
 }
 
 // ---------- history ----------
@@ -922,7 +941,7 @@ async function loadHistory(force = false) {
     hist.data = await widget.getHistory(hist.days);
     hist.at = Date.now();
   } catch (e) {
-    hist.error = 'Couldn’t load the history. Try again in a minute.';
+    hist.error = T('Couldn’t load the history. Try again in a minute.');
   }
   hist.loading = false;
   if (view === 'history') renderHistory();
@@ -946,7 +965,7 @@ function historyChart(rows, colorOf) {
   svg.setAttribute('class', 'hist-chart');
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', `Daily spend for the last ${n} days, peak ${money(max)}`);
+  svg.setAttribute('aria-label', T('Daily spend for the last {n} days, peak {amount}', { n, amount: money(max) }));
   const w = W / n;
   rows.forEach((d, i) => {
     let y = H - 1;
@@ -1002,20 +1021,20 @@ function renderHistory() {
   const d = hist.data;
   const body = [];
   if (!d) {
-    body.push(h('div', { class: 'empty' }, h('span', {}, hist.error || 'Loading the last 30 days…')));
+    body.push(h('div', { class: 'empty' }, h('span', {}, hist.error || T('Loading the last 30 days…'))));
   } else {
     const rows = historyDays(d);
     const total = rows.reduce((a, r) => a + r.usd, 0);
     const per = d.services.filter((x) => x.daily && (!x.currency || x.currency === 'USD'))
       .map((x) => ({ id: x.id, name: x.name, usd: x.daily.reduce((a, r) => a + r.usd, 0) }))
       .sort((a, b) => b.usd - a.usd);
-    const fmt = (s) => new Date(s + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const fmt = (s) => new Date(s + 'T12:00:00').toLocaleDateString(LOCALE(), { month: 'short', day: 'numeric' });
     const colorOf = (id) => `var(--s${(Math.max(0, per.findIndex((x) => x.id === id)) % 5) + 1})`;
     body.push(
       h('div', { class: 'hist-head' },
-        h('span', { class: 'eyebrow' }, `${fmt(d.start)} – ${fmt(d.end)}`),
+        h('span', { class: 'eyebrow' }, T('{from} – {to}', { from: fmt(d.start), to: fmt(d.end) })),
         h('span', { class: 'hist-total' }, money(total, null, true)),
-        h('span', { class: 'hint' }, `API spend over ${rows.length} days · ${money(total / rows.length)} a day on average`)),
+        h('span', { class: 'hint' }, T('API spend over {n} days · {amount} a day on average', { n: rows.length, amount: money(total / rows.length) }))),
       historyChart(rows, colorOf),
       h('div', { class: 'facts hist-list' }, per.map((x) => [
         h('span', { class: 'k' }, h('span', { class: 'dot', style: null }), x.name),
@@ -1025,10 +1044,10 @@ function renderHistory() {
       h('div', { class: 'setup-actions' },
         h('button', { class: 'btn primary', onclick: async (e) => {
           const r = await widget.exportCsv(historyCsv(d));
-          if (r && r.ok) showSaved(`Saved ${r.file}`);
-        } }, 'Export CSV'),
-        h('button', { class: 'link center', disabled: hist.loading ? true : null, onclick: () => loadHistory(true) }, hist.loading ? 'Updating…' : 'Refresh')),
-      h('p', { class: 'hint' }, 'One row per day, service and item, in each service’s own currency. Services you type numbers into, and balance-only services, don’t report daily spend, so they aren’t included. Recent days can still change as vendors finish their numbers.'));
+          if (r && r.ok) showSaved(T('Saved {file}', { file: r.file }));
+        } }, T('Export CSV')),
+        h('button', { class: 'link center', disabled: hist.loading ? true : null, onclick: () => loadHistory(true) }, hist.loading ? T('Updating…') : T('Refresh'))),
+      h('p', { class: 'hint' }, T('One row per day, service and item, in each service’s own currency. Services you type numbers into, and balance-only services, don’t report daily spend, so they aren’t included. Recent days can still change as vendors finish their numbers.')));
     // Colour dots match the chart.
     requestAnimationFrame(() => el.querySelectorAll('.hist-list .dot').forEach((dot, i) => { dot.style.background = colorOf(per[i].id); }));
   }
@@ -1041,32 +1060,32 @@ function renderHistory() {
 // Welcome -> Choose services -> Connect each one -> Done. One main action per screen.
 const PICK_ORDER = ['anthropic', 'openai', 'xai', 'openrouter', 'deepseek', 'kimi', 'elevenlabs', 'together', 'fireworks', 'manual'];
 const PICK_SUB = {
-  anthropic: 'Anthropic API, not a Claude Pro or Max plan',
-  openai: 'OpenAI API, not ChatGPT Plus',
+  anthropic: N('Anthropic API, not a Claude Pro or Max plan'),
+  openai: N('OpenAI API, not ChatGPT Plus'),
   xai: 'xAI API',
-  openrouter: 'Your OpenRouter credit balance',
-  deepseek: 'DeepSeek API balance',
-  kimi: 'Moonshot AI API, international site',
-  elevenlabs: 'Your voice credits',
+  openrouter: N('Your OpenRouter credit balance'),
+  deepseek: N('DeepSeek API balance'),
+  kimi: N('Moonshot AI API, international site'),
+  elevenlabs: N('Your voice credits'),
   together: 'Together AI API',
   fireworks: 'Fireworks AI API',
-  manual: 'Anything else. You type the amounts in.',
+  manual: N('Anything else. You type the amounts in.'),
 };
 // Catch the most common mistake (pasting a normal API key) before asking the vendor.
 const KEY_CHECKS = {
   anthropic: (k) => (k.startsWith('sk-ant-admin') ? null : k.startsWith('sk-ant-')
-    ? 'This looks like a normal Claude API key. You need an Admin key, which starts with sk-ant-admin.'
-    : 'Claude Admin keys start with sk-ant-admin. Check you copied the right key.'),
+    ? T('This looks like a normal Claude API key. You need an Admin key, which starts with sk-ant-admin.')
+    : T('Claude Admin keys start with sk-ant-admin. Check you copied the right key.')),
   openai: (k) => (k.startsWith('sk-admin-') ? null : k.startsWith('sk-')
-    ? 'This looks like a normal OpenAI API key. You need an Admin key, which starts with sk-admin-.'
-    : 'OpenAI Admin keys start with sk-admin-. Check you copied the right key.'),
-  deepseek: (k) => (k.startsWith('sk-') ? null : 'DeepSeek keys start with sk-. Check you copied the right key.'),
-  together: (k) => (k.startsWith('tgp_') ? 'This is a project key. You need an organization key, which starts with tgo_v1_.' : null),
+    ? T('This looks like a normal OpenAI API key. You need an Admin key, which starts with sk-admin-.')
+    : T('OpenAI Admin keys start with sk-admin-. Check you copied the right key.')),
+  deepseek: (k) => (k.startsWith('sk-') ? null : T('DeepSeek keys start with sk-. Check you copied the right key.')),
+  together: (k) => (k.startsWith('tgp_') ? T('This is a project key. You need an organization key, which starts with tgo_v1_.') : null),
 };
 function keyWarning(type, key) {
   const k = key.trim();
   if (!k) return null;
-  if (/\s/.test(k)) return 'The key has a space in it. Copy it again on its own.';
+  if (/\s/.test(k)) return T('The key has a space in it. Copy it again on its own.');
   return KEY_CHECKS[type] ? KEY_CHECKS[type](k) : null;
 }
 function cleanKey(v) {
@@ -1106,8 +1125,8 @@ function go(step, i = 0) {
 }
 
 function progress(n) {
-  const labels = ['Choose', 'Connect', 'Finish'];
-  return h('div', { class: 'wiz-progress', 'aria-label': `Step ${n} of 3: ${labels[n - 1]}` },
+  const labels = [T('Choose'), T('Connect'), T('Finish')];
+  return h('div', { class: 'wiz-progress', 'aria-label': T('Step {n} of 3: {name}', { n, name: labels[n - 1] }) },
     labels.map((l, k) => h('span', { class: `dot ${k + 1 < n ? 'done' : k + 1 === n ? 'now' : ''}` },
       h('span', { class: 'pip', 'aria-hidden': 'true' }), l)));
 }
@@ -1120,16 +1139,16 @@ function welcomeStep() {
   return [
     h('div', { class: 'welcome' },
       h('img', { class: 'welcome-icon', src: '../../assets/icon.png', alt: '' }),
-      h('h2', { class: 'setup-title' }, 'Welcome to Tokentank'),
-      h('p', { class: 'setup-sub' }, 'See what you’ve spent on AI services this month, and how much credit is left, in a small window that stays on screen.')),
+      h('h2', { class: 'setup-title' }, T('Welcome to Tokentank')),
+      h('p', { class: 'setup-sub' }, T('See what you’ve spent on AI services this month, and how much credit is left, in a small window that stays on screen.'))),
     h('ul', { class: 'points' },
-      point('Works with Claude, OpenAI, Grok and 7 more'),
-      point('Takes about 2 minutes per service'),
-      point('Your keys stay encrypted on this computer, and Tokentank only reads usage with them')),
+      point(T('Works with Claude, OpenAI, Grok and 7 more')),
+      point(T('Takes about 2 minutes per service')),
+      point(T('Your keys stay encrypted on this computer, and Tokentank only reads usage with them'))),
     h('div', { class: 'setup-actions' },
-      h('button', { class: 'btn primary large', onclick: () => go('pick') }, 'Get started'),
-      S.demo ? null : h('button', { class: 'btn large', onclick: () => widget.setPreview(true) }, 'Try it with sample data first'),
-      S.demo ? null : h('p', { class: 'hint' }, 'Sample data shows how it looks. Nothing is saved.')),
+      h('button', { class: 'btn primary large', onclick: () => go('pick') }, T('Get started')),
+      S.demo ? null : h('button', { class: 'btn large', onclick: () => widget.setPreview(true) }, T('Try it with sample data first')),
+      S.demo ? null : h('p', { class: 'hint' }, T('Sample data shows how it looks. Nothing is saved.'))),
   ];
 }
 
@@ -1147,8 +1166,8 @@ function pickStep() {
       },
     },
     h('span', { class: 'pick-text' },
-      h('span', { class: 'name' }, k === 'manual' ? 'Other' : S.types[k].name),
-      h('span', { class: 'sub' }, added ? 'Already added' : PICK_SUB[k] || '')),
+      h('span', { class: 'name' }, k === 'manual' ? T('Other') : S.types[k].name),
+      h('span', { class: 'sub' }, added ? T('Already added') : PICK_SUB[k] ? T(PICK_SUB[k]) : '')),
     h('span', { class: 'tick', 'aria-hidden': 'true' }, on ? icon('check') : null));
   });
   const n = wiz.picks.size;
@@ -1156,12 +1175,12 @@ function pickStep() {
   const canGo = n > 0 || pending > 0;
   return [
     progress(1),
-    wizHead('Which services do you pay for?', 'Tick each one you use. You can add more later.'),
-    section(null, rows, 'Tokentank tracks API use billed by each developer platform. It doesn’t track app subscriptions like ChatGPT Plus or Claude Pro.'),
+    wizHead(T('Which services do you pay for?'), T('Tick each one you use. You can add more later.')),
+    section(null, rows, T('Tokentank tracks API use billed by each developer platform. It doesn’t track app subscriptions like ChatGPT Plus or Claude Pro.')),
     h('div', { class: 'setup-actions sticky' },
       h('button', { class: 'btn primary large', disabled: canGo ? null : true, onclick: pickNext },
-        n ? `Continue with ${n} service${n > 1 ? 's' : ''}` : pending ? 'Continue' : 'Tick a service to add'),
-      S.firstRunDone || S.platforms.length ? null : h('button', { class: 'link center', onclick: () => go('done') }, 'Skip setup for now')),
+        n ? (n > 1 ? T('Continue with {n} services', { n }) : T('Continue with 1 service')) : pending ? T('Continue') : T('Tick a service to add')),
+      S.firstRunDone || S.platforms.length ? null : h('button', { class: 'link center', onclick: () => go('done') }, T('Skip setup for now'))),
   ];
 }
 
@@ -1184,17 +1203,17 @@ function connectStep() {
   const st = setupState[p.id] || {};
   const last = wiz.i === wiz.queue.length - 1;
   const next = () => (last ? (wiz.from ? leaveWizard() : go('done')) : go('connect', wiz.i + 1));
-  const count = wiz.queue.length > 1 ? `${t.name} · ${wiz.i + 1} of ${wiz.queue.length}` : null;
+  const count = wiz.queue.length > 1 ? T('{name} · {i} of {n}', { name: t.name, i: wiz.i + 1, n: wiz.queue.length }) : null;
 
   if (p.options.manual && !st.useKey) {
     return [
       wiz.from ? null : progress(2),
       h('div', { class: 'success', role: 'status' },
         h('span', { class: 'badge' }, icon('check')),
-        h('h2', { class: 'setup-title' }, `${t.name} is set up`),
-        h('p', { class: 'setup-sub' }, 'Update the number in Settings whenever you check the console.')),
+        h('h2', { class: 'setup-title' }, T('{name} is set up', { name: t.name })),
+        h('p', { class: 'setup-sub' }, T('Update the number in Settings whenever you check the console.'))),
       h('div', { class: 'setup-actions' },
-        h('button', { class: 'btn primary large', onclick: next }, last ? (wiz.from ? 'Done' : 'Next') : `Next: ${plat(wiz.queue[wiz.i + 1])?.name || 'next service'}`)),
+        h('button', { class: 'btn primary large', onclick: next }, last ? (wiz.from ? T('Done') : T('Next')) : T('Next: {name}', { name: plat(wiz.queue[wiz.i + 1])?.name || T('next service') }))),
     ];
   }
   if (t.manualFirst && !S.keys[p.id] && !st.useKey) return manualStep(p, t, st, next, count);
@@ -1205,7 +1224,7 @@ function connectStep() {
       wiz.from ? null : progress(2),
       h('div', { class: 'success', role: 'status' },
         h('span', { class: 'badge' }, icon('check')),
-        h('h2', { class: 'setup-title' }, `${t.name} is connected`),
+        h('h2', { class: 'setup-title' }, T('{name} is connected', { name: t.name })),
         h('p', { class: 'setup-sub' }, connectedLine(p, U[p.id]))),
       h('div', { class: 'setup-actions' },
         creditsEligible(p)
@@ -1214,21 +1233,21 @@ function connectStep() {
               const i = wiz.i;
               wiz.quiz = newQuiz(p, { onDone: next, onSkip: next, onBack: () => go('connect', i) });
               go('credits', i);
-            } }, 'Continue')
-          : h('button', { class: 'btn primary large', onclick: next }, last ? (wiz.from ? 'Done' : 'Next') : `Next: ${plat(wiz.queue[wiz.i + 1])?.name || 'next service'}`)),
+            } }, T('Continue'))
+          : h('button', { class: 'btn primary large', onclick: next }, last ? (wiz.from ? T('Done') : T('Next')) : T('Next: {name}', { name: plat(wiz.queue[wiz.i + 1])?.name || T('next service') }))),
     ];
   }
 
   const keyIn = h('input', {
-    type: 'password', class: 'w-full key', id: `key-${p.id}`, placeholder: 'Paste the key here',
+    type: 'password', class: 'w-full key', id: `key-${p.id}`, placeholder: T('Paste the key here'),
     autocomplete: 'off', spellcheck: 'false', 'aria-describedby': `keywarn-${p.id}`,
   });
   keyIn.value = setupDraft[p.id] || '';
   const warn = h('p', { class: 'inline-warn', id: `keywarn-${p.id}`, 'aria-live': 'polite' });
   const reveal = h('button', { class: 'link', type: 'button', onclick: () => {
     keyIn.type = keyIn.type === 'password' ? 'text' : 'password';
-    reveal.textContent = keyIn.type === 'password' ? 'Show' : 'Hide';
-  } }, 'Show');
+    reveal.textContent = keyIn.type === 'password' ? T('Show') : T('Hide');
+  } }, T('Show'));
   const extras = {};
   const extraFields = [];
   if (t.extraField) {
@@ -1237,12 +1256,12 @@ function connectStep() {
     extraFields.push(h('label', { class: 'field-label', for: i.id }, t.extraField.label), i);
   }
   if (t.teamUrl && (st.needTeam || p.options.teamId)) {
-    const i = h('input', { type: 'text', class: 'w-full', id: `team-${p.id}`, placeholder: 'Team ID', value: p.options.teamId || '' });
+    const i = h('input', { type: 'text', class: 'w-full', id: `team-${p.id}`, placeholder: T('Team ID'), value: p.options.teamId || '' });
     extras.teamId = i;
-    extraFields.push(h('label', { class: 'field-label', for: i.id }, 'Team ID'), i,
-      h('button', { class: 'link', onclick: () => widget.openLink(t.teamUrl) }, 'Find it in your Team settings ↗'));
+    extraFields.push(h('label', { class: 'field-label', for: i.id }, T('Team ID')), i,
+      h('button', { class: 'link', onclick: () => widget.openLink(t.teamUrl) }, T('Find it in your Team settings ↗')));
   }
-  const connectBtn = h('button', { class: 'btn primary large', disabled: st.busy || !keyIn.value.trim() ? true : null }, st.busy ? `Checking with ${t.name}…` : 'Connect');
+  const connectBtn = h('button', { class: 'btn primary large', disabled: st.busy || !keyIn.value.trim() ? true : null }, st.busy ? T('Checking with {name}…', { name: t.name }) : T('Connect'));
   const check = () => {
     const w = keyWarning(p.type, keyIn.value);
     warn.textContent = w || '';
@@ -1265,7 +1284,7 @@ function connectStep() {
       delete setupDraft[p.id];
       setupState[p.id] = { ok: true, spend: r.spend };
       S = await widget.getSettings();
-    } else setupState[p.id] = { ok: false, useKey: st.useKey, msg: r.error, needTeam: /Team ID|recognise this account/i.test(r.error || '') && !!t.teamUrl };
+    } else setupState[p.id] = { ok: false, useKey: st.useKey, msg: r.error, needTeam: r.status === 404 && !!t.teamUrl };
     renderSetup();
   });
   check();
@@ -1274,11 +1293,11 @@ function connectStep() {
   return [
     wiz.from ? null : progress(2),
     count ? h('p', { class: 'eyebrow-step' }, count) : null,
-    wizHead(`Connect ${t.name}`, `Tokentank reads your usage with ${/^[aeiou]/i.test(t.keyLabel) ? 'an' : 'a'} ${t.keyLabel}. It’s a different key from the one your apps use.`),
+    wizHead(T('Connect {name}', { name: t.name }), T('Tokentank reads your usage with a key of this kind: {key}. It’s a different key from the one your apps use.', { key: t.keyLabel })),
     h('div', { class: 'card-step' },
       h('ol', { class: 'steps' }, (t.guide || []).map((g) => h('li', {}, g))),
-      h('button', { class: 'btn w-full', onclick: () => widget.openLink(t.keyUrl) }, `${t.keyLinkLabel || `Open ${t.name}’s key page`} ↗`),
-      t.guideUrl ? h('button', { class: 'link', onclick: () => widget.openLink(t.guideUrl) }, `${t.guideLabel || 'Read the guide'} ↗`) : null),
+      h('button', { class: 'btn w-full', onclick: () => widget.openLink(t.keyUrl) }, `${t.keyLinkLabel || T('Open {name}’s key page', { name: t.name })} ↗`),
+      t.guideUrl ? h('button', { class: 'link', onclick: () => widget.openLink(t.guideUrl) }, `${t.guideLabel || T('Read the guide')} ↗`) : null),
     h('div', { class: 'field' },
       h('div', { class: 'field-row' }, h('label', { class: 'field-label', for: keyIn.id }, t.keyLabel), reveal),
       keyIn, warn, ...extraFields,
@@ -1286,9 +1305,9 @@ function connectStep() {
     h('div', { class: 'setup-actions' },
       connectBtn,
       t.manualFirst && !st.replace
-        ? h('button', { class: 'link center', onclick: () => { setupState[p.id] = {}; renderSetup(); } }, 'Type the numbers in instead')
-        : h('button', { class: 'link center', onclick: () => { delete setupState[p.id]; next(); } }, st.replace ? 'Keep the current key' : 'Skip this one for now')),
-    h('p', { class: 'hint' }, 'The key is encrypted and stored only on this computer.'),
+        ? h('button', { class: 'link center', onclick: () => { setupState[p.id] = {}; renderSetup(); } }, T('Type the numbers in instead'))
+        : h('button', { class: 'link center', onclick: () => { delete setupState[p.id]; next(); } }, st.replace ? T('Keep the current key') : T('Skip this one for now'))),
+    h('p', { class: 'hint' }, T('The key is encrypted and stored only on this computer.')),
   ];
 }
 
@@ -1297,7 +1316,7 @@ function connectStep() {
 function manualStep(p, t, st, next, count) {
   const credits = p.gauge.mode === 'credits';
   const amount = h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', class: 'w-full', id: `amt-${p.id}`, placeholder: '0.00', value: st.amount ?? '' });
-  const saveBtn = h('button', { class: 'btn primary large', disabled: amount.value === '' ? true : null }, 'Save');
+  const saveBtn = h('button', { class: 'btn primary large', disabled: amount.value === '' ? true : null }, T('Save'));
   amount.addEventListener('input', () => { setupState[p.id] = { ...st, amount: amount.value }; saveBtn.disabled = amount.value === ''; });
   amount.addEventListener('keydown', (e) => { if (e.key === 'Enter' && amount.value !== '') saveBtn.click(); });
   saveBtn.addEventListener('click', async () => {
@@ -1306,7 +1325,7 @@ function manualStep(p, t, st, next, count) {
     const today = new Date().toISOString().slice(0, 10);
     p.options = { ...p.options, manual: true, manualAsOf: today };
     if (credits) {
-      p.gauge = { ...p.gauge, mode: 'credits', source: 'manual', grants: [{ label: 'Prepaid credits', amount: v, asOf: today, expires: null }] };
+      p.gauge = { ...p.gauge, mode: 'credits', source: 'manual', grants: [{ label: T('Prepaid credits'), amount: v, asOf: today, expires: null }] };
       p.options.manualSpent = 0;
     } else {
       p.gauge = { ...p.gauge, mode: 'spend' };
@@ -1321,20 +1340,20 @@ function manualStep(p, t, st, next, count) {
   return [
     wiz.from ? null : progress(2),
     count ? h('p', { class: 'eyebrow-step' }, count) : null,
-    wizHead(`Connect ${t.name}`, `xAI doesn’t currently let most accounts create the management key Tokentank needs to read usage. Until it does, type in what the console shows. It takes a few seconds.`),
-    section(`How do you pay ${t.name}?`, [
-      payOption(p, 'spend', 'Monthly bill', 'You’re billed after you use it.'),
-      payOption(p, 'credits', 'Prepaid credits', 'You buy credits first, then use them up.'),
+    wizHead(T('Connect {name}', { name: t.name }), T('xAI doesn’t currently let most accounts create the management key Tokentank needs to read usage. Until it does, type in what the console shows. It takes a few seconds.')),
+    section(T('How do you pay {name}?', { name: t.name }), [
+      payOption(p, 'spend', T('Monthly bill'), T('You’re billed after you use it.')),
+      payOption(p, 'credits', T('Prepaid credits'), T('You buy credits first, then use them up.')),
     ]),
     h('div', { class: 'card-step' },
       billingButton(t)),
     h('div', { class: 'field' },
-      h('label', { class: 'field-label', for: amount.id }, credits ? 'Credit left (USD)' : 'Spent this month (USD)'),
+      h('label', { class: 'field-label', for: amount.id }, credits ? T('Credit left (USD)') : T('Spent this month (USD)')),
       amount),
     h('div', { class: 'setup-actions' },
       saveBtn,
-      h('button', { class: 'link center', onclick: () => { setupState[p.id] = { useKey: true }; renderSetup(); } }, 'I have a management key')),
-    h('p', { class: 'hint' }, 'Tokentank can’t check typed-in numbers, so update them when you look at the console.'),
+      h('button', { class: 'link center', onclick: () => { setupState[p.id] = { useKey: true }; renderSetup(); } }, T('I have a management key'))),
+    h('p', { class: 'hint' }, T('Tokentank can’t check typed-in numbers, so update them when you look at the console.')),
   ];
 }
 
@@ -1342,14 +1361,14 @@ function manualStep(p, t, st, next, count) {
 // (see the questionnaire below) and stored with the day they start counting.
 const todayYmd = () => new Date().toISOString().slice(0, 10);
 const dayBefore = (ymdStr) => new Date(new Date(ymdStr + 'T12:00:00Z').getTime() - 864e5).toISOString().slice(0, 10);
-function creditGrant(amount, received, expires, label = 'Credits') {
+function creditGrant(amount, received, expires, label = T('Credits')) {
   // Spend from the day it was received onward comes off the credit.
   return { label, amount, received, asOf: dayBefore(received), expires: expires || null };
 }
 // Opens the vendor's own page with the credit balance, so the amount and dates can be checked.
 function billingButton(t) {
   if (!t.billingUrl) return null;
-  return h('button', { class: 'btn w-full', onclick: () => widget.openLink(t.billingUrl) }, `${t.billingLabel || `Open ${t.name} billing`} ↗`);
+  return h('button', { class: 'btn w-full', onclick: () => widget.openLink(t.billingUrl) }, `${t.billingLabel || T('Open {name} billing', { name: t.name })} ↗`);
 }
 function payOption(p, mode, title, sub, onpick, selected) {
   if (onpick) {
@@ -1429,16 +1448,15 @@ function answer(key, value, title, sub, onpick) {
     h('span', { class: 'tick', 'aria-hidden': 'true' }, on ? icon('check') : null));
 }
 function laterLink() {
-  return h('button', { class: 'link center', onclick: qSkip }, 'I’ll set this up later');
+  return h('button', { class: 'link center', onclick: qSkip }, T('I’ll set this up later'));
 }
 function shortDate(ymdStr) {
-  return new Date(ymdStr + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: ymdStr.slice(0, 4) === todayYmd().slice(0, 4) ? undefined : 'numeric' });
+  return new Date(ymdStr + 'T12:00:00').toLocaleDateString(LOCALE(), { month: 'short', day: 'numeric', year: ymdStr.slice(0, 4) === todayYmd().slice(0, 4) ? undefined : 'numeric' });
 }
 function creditLine(c) {
   const amt = Number(c.left ?? c.amount ?? c.total);
-  if (c.monthly) return `${money(Number(c.total ?? amt), null, true)} a month · refills on day ${Number((c.renewOn || '').slice(8, 10)) || '?'}`;
-  const bits = [money(amt, null, true), 'left'];
-  return `${bits.join(' ')} · ${c.expires ? `expires ${shortDate(c.expires)}` : 'no expiry'}`;
+  if (c.monthly) return T('{amount} a month · refills on day {day}', { amount: money(Number(c.total ?? amt), null, true), day: Number((c.renewOn || '').slice(8, 10)) || '?' });
+  return T('{amount} left · {expiry}', { amount: money(amt, null, true), expiry: c.expires ? T('expires {date}', { date: shortDate(c.expires) }) : T('no expiry') });
 }
 // The Claude products a credit can be limited to (only Claude reports spend per product).
 const PRODUCT_INFO = (type) => window.Credits.productsFor(type);
@@ -1450,7 +1468,7 @@ function creditForm(p, t, kind) {
     ? { kind, left: '', monthly: !!prods, total: prods ? '200' : '', renewOn: '', expires: '', codeToo: false }
     : { kind, amount: '', expires: '' });
   q.draft = d;
-  const go_ = h('button', { class: 'btn primary large' }, 'Continue');
+  const go_ = h('button', { class: 'btn primary large' }, T('Continue'));
   const valid = () => (free
     ? (d.monthly ? Number(d.total) > 0 && !!d.renewOn && (d.left === '' || Number(d.left) >= 0) : Number(d.left) > 0)
     : Number(d.amount) > 0);
@@ -1465,7 +1483,7 @@ function creditForm(p, t, kind) {
     if (!valid()) return;
     const c = free
       ? { kind, left: d.left, monthly: d.monthly, total: d.total, renewOn: d.renewOn, expires: d.monthly ? '' : d.expires,
-          covers: prods && !d.codeToo ? [...prods.api] : undefined, label: d.monthly ? (prods ? 'Monthly API credit' : 'Monthly credit') : undefined }
+          covers: prods && !d.codeToo ? [...prods.api] : undefined, label: d.monthly ? (prods ? T('Monthly API credit') : T('Monthly credit')) : undefined }
       : { kind, amount: Number(d.amount), expires: d.expires };
     qGo(free && !q.loop ? 'bought' : 'more', { credits: [...q.credits, c], draft: null });
   });
@@ -1473,35 +1491,35 @@ function creditForm(p, t, kind) {
   let first;
   const fields = [];
   if (free) {
-    fields.push(h('div', { class: 'field-label' }, 'Does it refill every month?'),
-      seg([['yes', 'Yes, monthly'], ['no', 'No, one-off']], d.monthly ? 'yes' : 'no', (v) => { d.monthly = v === 'yes'; redraw(); }, 'Does it refill every month?', false));
-    first = numIn('q-left', 'left', 'e.g. 62.82');
-    fields.push(label('q-left', d.monthly ? 'Left today (USD, optional)' : 'Left today (USD)'), first);
+    fields.push(h('div', { class: 'field-label' }, T('Does it refill every month?')),
+      seg([['yes', T('Yes, monthly')], ['no', T('No, one-off')]], d.monthly ? 'yes' : 'no', (v) => { d.monthly = v === 'yes'; redraw(); }, T('Does it refill every month?'), false));
+    first = numIn('q-left', 'left', T('e.g. {example}', { example: '62.82' }));
+    fields.push(label('q-left', d.monthly ? T('Left today (USD, optional)') : T('Left today (USD)')), first);
     if (d.monthly) {
       fields.push(h('div', { class: 'two' },
-        h('div', {}, label('q-total', 'Each month (USD)'), numIn('q-total', 'total', 'e.g. 200')),
-        h('div', {}, label('q-renew', 'Next refill'), dateIn('q-renew', 'renewOn', { min: todayYmd() }))));
+        h('div', {}, label('q-total', T('Each month (USD)')), numIn('q-total', 'total', T('e.g. {example}', { example: '200' }))),
+        h('div', {}, label('q-renew', T('Next refill')), dateIn('q-renew', 'renewOn', { min: todayYmd() }))));
     } else {
       fields.push(h('div', { class: 'two' },
-        h('div', {}, label('q-total', 'Started with (optional)'), numIn('q-total', 'total', 'e.g. 200')),
-        h('div', {}, label('q-exp', 'Expires'), dateIn('q-exp', 'expires', { min: todayYmd() }))));
+        h('div', {}, label('q-total', T('Started with (optional)')), numIn('q-total', 'total', T('e.g. {example}', { example: '200' }))),
+        h('div', {}, label('q-exp', T('Expires')), dateIn('q-exp', 'expires', { min: todayYmd() }))));
     }
     if (prods) {
-      fields.push(h('div', { class: 'field-label' }, 'Can you use it in Claude Code?'),
-        seg([['no', 'No'], ['yes', 'Yes']], d.codeToo ? 'yes' : 'no', (v) => { d.codeToo = v === 'yes'; redraw(); }, 'Can you use it in Claude Code?', false));
+      fields.push(h('div', { class: 'field-label' }, T('Can you use it in Claude Code?')),
+        seg([['no', T('No')], ['yes', T('Yes')]], d.codeToo ? 'yes' : 'no', (v) => { d.codeToo = v === 'yes'; redraw(); }, T('Can you use it in Claude Code?'), false));
     }
     fields.push(h('p', { class: 'hint' }, d.monthly
-      ? `The billing page shows what’s left and when it expires; it refills on that day. ${prods ? 'Plan credits from Max, Ultra and Team can’t be used in Claude Code.' : ''}`.trim()
-      : 'Leave the expiry empty if it doesn’t expire.'));
+      ? T('The billing page shows what’s left and when it expires; it refills on that day.') + (prods ? T(' Plan credits from Max, Ultra and Team can’t be used in Claude Code.') : '')
+      : T('Leave the expiry empty if it doesn’t expire.')));
   } else {
-    first = numIn('q-amt', 'amount', 'e.g. 35.50');
-    fields.push(label('q-amt', 'Left today (USD)'), first,
-      label('q-exp', 'When does it expire?'), dateIn('q-exp', 'expires', { min: todayYmd() }),
-      h('p', { class: 'hint' }, `${t.name}’s billing page shows what’s left. Leave the expiry empty if it doesn’t expire.`));
+    first = numIn('q-amt', 'amount', T('e.g. {example}', { example: '35.50' }));
+    fields.push(label('q-amt', T('Left today (USD)')), first,
+      label('q-exp', T('When does it expire?')), dateIn('q-exp', 'expires', { min: todayYmd() }),
+      h('p', { class: 'hint' }, T('{name}’s billing page shows what’s left. Leave the expiry empty if it doesn’t expire.', { name: t.name })));
   }
   setTimeout(() => { if (first.isConnected && !first.value) first.focus({ preventScroll: true }); }, 0);
   return [
-    wizHead(free ? 'How much of it is left today?' : 'How much is left today?', 'Open the billing page and copy what it shows.'),
+    wizHead(free ? T('How much of it is left today?') : T('How much is left today?'), T('Open the billing page and copy what it shows.')),
     h('div', { class: 'card-step' }, billingButton(t)),
     h('div', { class: 'credit-form q-form' }, fields),
     h('div', { class: 'setup-actions' }, go_, laterLink()),
@@ -1513,7 +1531,7 @@ function matchStep(p, t) {
   const now = (U[p.id]?.gauge?.grants) || [];
   const list = (p.gauge.grants || []).filter((g) => Number(g.amount) > 0 || (g.repeat === 'monthly' && Number(g.total) > 0));
   q.matchVals = q.matchVals || {};
-  const save_ = h('button', { class: 'btn primary large' }, 'Save');
+  const save_ = h('button', { class: 'btn primary large' }, T('Save'));
   const any = () => Object.values(q.matchVals).some((v) => v !== '' && Number(v) >= 0);
   const check = () => { save_.disabled = any() ? null : true; };
   check();
@@ -1521,9 +1539,9 @@ function matchStep(p, t) {
     const shown = now.find((x) => x.label === g.label);
     const id = `m-${i}`;
     return h('div', { class: 'cell stack' },
-      h('label', { class: 'lbl', for: id }, g.label || `Credit ${i + 1}`,
-        shown ? h('span', { class: 'sub' }, ` · Tokentank has ${money(shown.left, null)}`) : null),
-      h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', id, class: 'w-full match-in', placeholder: 'Left now (USD)', value: q.matchVals[i] ?? '',
+      h('label', { class: 'lbl', for: id }, g.label || T('Credit {n}', { n: i + 1 }),
+        shown ? h('span', { class: 'sub' }, T(' · Tokentank has {amount}', { amount: money(shown.left, null) })) : null),
+      h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', id, class: 'w-full match-in', placeholder: T('Left now (USD)'), value: q.matchVals[i] ?? '',
         oninput: (e) => { q.matchVals[i] = e.target.value; check(); },
         onkeydown: (e) => { if (e.key === 'Enter' && any()) save_.click(); } }));
   });
@@ -1538,14 +1556,14 @@ function matchStep(p, t) {
     p.expanded = true;
     await save(true);
     leaveWizard();
-    showSaved('Matched');
+    showSaved(T('Matched'));
   });
   setTimeout(() => { const f = $('#setup input[type=number]'); if (f && !f.value) f.focus({ preventScroll: true }); }, 0);
   return [
-    wizHead('Match the billing page', 'Type what the billing page shows left for each credit now. Tokentank counts on from there.'),
+    wizHead(T('Match the billing page'), T('Type what the billing page shows left for each credit now. Tokentank counts on from there.')),
     h('div', { class: 'card-step' }, billingButton(t)),
-    section(null, rows, 'Leave a box empty to keep that credit as it is.'),
-    h('div', { class: 'setup-actions' }, save_, h('button', { class: 'link center', onclick: qSkip }, 'Cancel')),
+    section(null, rows, T('Leave a box empty to keep that credit as it is.')),
+    h('div', { class: 'setup-actions' }, save_, h('button', { class: 'link center', onclick: qSkip }, T('Cancel'))),
   ];
 }
 function creditsStep() {
@@ -1554,22 +1572,22 @@ function creditsStep() {
   if (!p) { leaveWizard(); return null; }
   const t = KINDS()[p.type] || {};
   const inSetup = !!q.onDone;
-  const top = [inSetup && !wiz.from ? progress(2) : null, h('p', { class: 'eyebrow-step' }, `${t.name} · Credits`)];
+  const top = [inSetup && !wiz.from ? progress(2) : null, h('p', { class: 'eyebrow-step' }, T('{name} · Credits', { name: t.name }))];
   if (q.step === 'free') {
     return [...top,
-      wizHead(`Is ${t.name} giving you any free credits?`, 'For example monthly credits from your plan, a promotion or a startup program.'),
+      wizHead(T('Is {name} giving you any free credits?', { name: t.name }), T('For example monthly credits from your plan, a promotion or a startup program.')),
       section(null, [
-        answer('free', 'yes', 'Yes', 'I’ll tell you how much and when.', () => qGo('free-form', { draft: null, loop: false })),
-        answer('free', 'no', 'No', null, () => qGo('bought', { loop: false })),
+        answer('free', 'yes', T('Yes'), T('I’ll tell you how much and when.'), () => qGo('free-form', { draft: null, loop: false })),
+        answer('free', 'no', T('No'), null, () => qGo('bought', { loop: false })),
       ]),
       h('div', { class: 'setup-actions' }, laterLink())];
   }
   if (q.step === 'bought') {
     return [...top,
-      wizHead(`Have you bought ${t.name} credits that aren’t used up?`, 'Prepaid credits you paid for in advance.'),
+      wizHead(T('Have you bought {name} credits that aren’t used up?', { name: t.name }), T('Prepaid credits you paid for in advance.')),
       section(null, [
-        answer('bought', 'yes', 'Yes', 'I’ll copy what’s left from the billing page.', () => qGo('bought-form', { draft: null, loop: false })),
-        answer('bought', 'no', 'No', null, () => qGo(q.credits.length ? 'more' : 'focus')),
+        answer('bought', 'yes', T('Yes'), T('I’ll copy what’s left from the billing page.'), () => qGo('bought-form', { draft: null, loop: false })),
+        answer('bought', 'no', T('No'), null, () => qGo(q.credits.length ? 'more' : 'focus')),
       ]),
       h('div', { class: 'setup-actions' }, laterLink())];
   }
@@ -1580,22 +1598,22 @@ function creditsStep() {
     const names = Q.names(q.credits);
     const list = q.credits.map((c, i) => h('div', { class: 'cell' },
       h('span', { class: 'q-credit' }, h('span', { class: 'name' }, names[i]), h('span', { class: 'sub' }, creditLine(c))),
-      iconBtn('close', `Remove ${names[i]}`, () => { const credits = q.credits.filter((_, k) => k !== i); qGo(credits.length ? 'more' : 'free', { credits }); })));
+      iconBtn('close', T('Remove {name}', { name: names[i] }), () => { const credits = q.credits.filter((_, k) => k !== i); qGo(credits.length ? 'more' : 'free', { credits }); })));
     return [...top,
-      wizHead('Any other credits?', q.credits.length === 1 ? 'Here’s the credit you’ve added so far.' : `Here are the ${q.credits.length} credits you’ve added so far.`),
+      wizHead(T('Any other credits?'), q.credits.length === 1 ? T('Here’s the credit you’ve added so far.') : T('Here are the {n} credits you’ve added so far.', { n: q.credits.length })),
       section(null, list),
       section(null, [
-        answer('more', 'yes', 'Yes, add another', null, () => qGo('kind', { loop: true })),
-        answer('more', 'no', 'No, that’s all', null, () => qGo('focus')),
+        answer('more', 'yes', T('Yes, add another'), null, () => qGo('kind', { loop: true })),
+        answer('more', 'no', T('No, that’s all'), null, () => qGo('focus')),
       ]),
       h('div', { class: 'setup-actions' }, laterLink())];
   }
   if (q.step === 'kind') {
     return [...top,
-      wizHead('What kind of credit is it?'),
+      wizHead(T('What kind of credit is it?')),
       section(null, [
-        answer('kind', 'free', 'Free credits', 'Given to you, for example each month or in a promotion.', () => qGo('free-form', { draft: null, loop: true })),
-        answer('kind', 'bought', 'Bought credits', 'Paid for in advance.', () => qGo('bought-form', { draft: null, loop: true })),
+        answer('kind', 'free', T('Free credits'), T('Given to you, for example each month or in a promotion.'), () => qGo('free-form', { draft: null, loop: true })),
+        answer('kind', 'bought', T('Bought credits'), T('Paid for in advance.'), () => qGo('bought-form', { draft: null, loop: true })),
       ]),
       h('div', { class: 'setup-actions' }, laterLink())];
   }
@@ -1608,26 +1626,26 @@ function creditsStep() {
   const opt = (f, title, sub) => h('button', { class: `pick ${q.focus === f ? 'on' : ''}`, role: 'radio', 'aria-checked': String(q.focus === f), onclick: pickFocus(f) },
     h('span', { class: 'pick-text' }, h('span', { class: 'name' }, title), h('span', { class: 'sub' }, sub)),
     h('span', { class: 'tick', 'aria-hidden': 'true' }, q.focus === f ? icon('check') : null));
-  const finish = h('button', { class: 'btn primary large', onclick: qFinish }, inSetup ? 'Continue' : 'Show my widget');
+  const finish = h('button', { class: 'btn primary large', onclick: qFinish }, inSetup ? T('Continue') : T('Show my widget'));
   const valid = () => (q.focus !== 'limit' || Number(q.limit) > 0);
   finish.disabled = valid() ? null : true;
   const extra = [];
   if (q.focus === 'limit') {
-    extra.push(h('label', { class: 'field-label', for: 'q-limit' }, 'Monthly limit (USD)'),
-      h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', id: 'q-limit', class: 'w-full', placeholder: 'e.g. 100', value: q.limit,
+    extra.push(h('label', { class: 'field-label', for: 'q-limit' }, T('Monthly limit (USD)')),
+      h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', id: 'q-limit', class: 'w-full', placeholder: T('e.g. {example}', { example: '100' }), value: q.limit,
         oninput: (e) => { q.limit = e.target.value; finish.disabled = valid() ? null : true; } }));
   }
   if (p.options?.manual && q.focus !== 'credits') {
-    extra.push(h('label', { class: 'field-label', for: 'q-spent' }, 'Spent this month so far (USD)'),
+    extra.push(h('label', { class: 'field-label', for: 'q-spent' }, T('Spent this month so far (USD)')),
       h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', id: 'q-spent', class: 'w-full', placeholder: '0.00', value: q.spent, oninput: (e) => { q.spent = e.target.value; } }),
-      h('p', { class: 'hint' }, `${t.name} doesn’t share this with Tokentank, so copy it from the console.`));
+      h('p', { class: 'hint' }, T('{name} doesn’t share this with Tokentank, so copy it from the console.', { name: t.name })));
   }
   return [...top,
-    wizHead(`What matters most to you for ${t.name}?`, 'This sets the bar and what the card shows. You can change it later.'),
+    wizHead(T('What matters most to you for {name}?', { name: t.name }), T('This sets the bar and what the card shows. You can change it later.')),
     section(null, [
-      has ? opt('credits', 'What’s left of my credits', 'The bar drains as you use them, and shows when they expire.') : null,
-      opt('spend', 'My total spend this month', 'The bar shows this month’s spend, with a month-end forecast.'),
-      opt('limit', 'Staying under a monthly limit', 'The bar fills toward your limit and warns at 75% and 90%.'),
+      has ? opt('credits', T('What’s left of my credits'), T('The bar drains as you use them, and shows when they expire.')) : null,
+      opt('spend', T('My total spend this month'), T('The bar shows this month’s spend, with a month-end forecast.')),
+      opt('limit', T('Staying under a monthly limit'), T('The bar fills toward your limit and warns at 75% and 90%.')),
     ]),
     extra.length ? h('div', { class: 'credit-form q-form' }, extra) : null,
     h('div', { class: 'setup-actions' }, finish, laterLink())];
@@ -1636,12 +1654,12 @@ function creditsStep() {
 function placeDiagram() {
   const mac = S.os === 'darwin';
   return h('div', { class: `diagram ${mac ? 'mac' : 'win'}`, role: 'img', 'aria-label': mac
-    ? 'The widget sits at the top right of your screen. Its icon is in the menu bar.'
-    : 'The widget sits at the top right of your screen. Its icon is in the taskbar, near the clock.' },
+    ? T('The widget sits at the top right of your screen. Its icon is in the menu bar.')
+    : T('The widget sits at the top right of your screen. Its icon is in the taskbar, near the clock.') },
     h('span', { class: 'd-widget' }, h('span', {}), h('span', {}), h('span', {})),
-    h('span', { class: 'd-label d-label-w' }, 'Your widget'),
+    h('span', { class: 'd-label d-label-w' }, T('Your widget')),
     h('span', { class: 'd-bar' }, h('span', { class: 'd-tray' }, h('img', { src: '../../assets/tray@2x.png', alt: '' })), h('span', { class: 'd-clock' }, mac ? '' : '12:00')),
-    h('span', { class: 'd-label d-label-t' }, mac ? 'Menu bar icon' : 'Tray icon, near the clock'));
+    h('span', { class: 'd-label d-label-t' }, mac ? T('Menu bar icon') : T('Tray icon, near the clock')));
 }
 
 function doneStep() {
@@ -1657,20 +1675,21 @@ function doneStep() {
   };
   return [
     progress(3),
-    wizHead(connected.length ? 'You’re all set' : 'Almost there', connected.length
-      ? `${connected.map((p) => p.name).join(', ')} ${connected.length > 1 ? 'are' : 'is'} connected.${skipped.length ? ` You can connect ${skipped.map((p) => p.name).join(' and ')} from the widget later.` : ''} Here’s where to find Tokentank.`
-      : 'Nothing is connected yet. Connect a service any time from Settings. Here’s where to find Tokentank.'),
+    wizHead(connected.length ? T('You’re all set') : T('Almost there'), connected.length
+      ? (connected.length > 1 ? T('{names} are connected.', { names: listOf(connected.map((p) => p.name)) }) : T('{name} is connected.', { name: connected[0].name }))
+        + (skipped.length ? T(' You can connect {names} from the widget later.', { names: listOf(skipped.map((p) => p.name)) }) : '') + T(' Here’s where to find Tokentank.')
+      : T('Nothing is connected yet. Connect a service any time from Settings. Here’s where to find Tokentank.')),
     placeDiagram(),
     h('ul', { class: 'tips' },
-      tip('Click a service', 'to see the details.'),
-      tip('Buttons at the top', 'refresh, keep on top, open settings, collapse and hide.'),
-      tip(S.os === 'darwin' ? 'Hid it?' : 'Closed it?', S.os === 'darwin' ? 'Click the icon in the menu bar.' : 'Click the icon near the clock. It may be under the ^ arrow.'),
-      tip('Right-click the icon', 'to quit.')),
+      tip(T('Click a service'), T('to see the details.')),
+      tip(T('Buttons at the top'), T('refresh, keep on top, open settings, collapse and hide.')),
+      tip(S.os === 'darwin' ? T('Hid it?') : T('Closed it?'), S.os === 'darwin' ? T('Click the icon in the menu bar.') : T('Click the icon near the clock. It may be under the ^ arrow.')),
+      tip(T('Right-click the icon'), T('to quit.'))),
     section(null, [
-      cell(`Open when ${OSNAME} starts`, sw(S.launchAtLogin, (v) => { S.launchAtLogin = v; save(); })),
-      cell('Keep on top of other windows', sw(S.alwaysOnTop, (v) => { S.alwaysOnTop = v; widget.setOnTop(v); save(); })),
+      cell(startsWithOs(), sw(S.launchAtLogin, (v) => { S.launchAtLogin = v; save(); })),
+      cell(T('Keep on top of other windows'), sw(S.alwaysOnTop, (v) => { S.alwaysOnTop = v; widget.setOnTop(v); save(); })),
     ]),
-    h('div', { class: 'setup-actions' }, h('button', { class: 'btn primary large', onclick: finish }, 'Open my widget')),
+    h('div', { class: 'setup-actions' }, h('button', { class: 'btn primary large', onclick: finish }, T('Open my widget'))),
   ];
 }
 
@@ -1685,12 +1704,12 @@ function wizBack() {
 
 function connectedLine(p, u) {
   const g = u?.gauge;
-  if (g?.kind === 'quota') return `${compact(g.remaining)} ${g.unit} left on your plan.`;
-  if (g?.kind === 'credits' && g.remaining != null) return `${money(g.remaining, u.result?.currency)} left.`;
-  if (u?.result) return `${money(monthToDate(u.result))} spent so far this month.`;
+  if (g?.kind === 'quota') return T('{amount} {unit} left on your plan.', { amount: compact(g.remaining), unit: unit(g.unit) });
+  if (g?.kind === 'credits' && g.remaining != null) return T('{amount} left.', { amount: money(g.remaining, u.result?.currency) });
+  if (u?.result) return T('{amount} spent so far this month.', { amount: money(monthToDate(u.result)) });
   const st = setupState[p.id];
-  if (st?.spend != null) return `${money(st.spend)} spent so far this month.`;
-  return 'Your first numbers will appear in a moment.';
+  if (st?.spend != null) return T('{amount} spent so far this month.', { amount: money(st.spend) });
+  return T('Your first numbers will appear in a moment.');
 }
 
 function renderSetup() {
@@ -1771,6 +1790,7 @@ document.addEventListener('keydown', (e) => {
 // ---------- start ----------
 (async function start() {
   S = await widget.getSettings();
+  applyLanguage();
   U = await widget.getUsage();
   if (!S.firstRunDone && !S.demo) view = 'setup';
   widget.on('usage', (u) => {

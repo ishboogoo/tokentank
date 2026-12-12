@@ -92,6 +92,8 @@ body {
   font-feature-settings: "tnum" 1;
 }
 button { font: inherit; color: inherit; }
+/* Japanese: Windows' own Japanese UI fonts, and no line breaks before small kana or punctuation. */
+html:lang(ja) body { font-family: -apple-system, "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Meiryo UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif; line-break: strict; }
 ::selection { background: var(--accent-soft); }
 :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; border-radius: 6px; }
 .num { font-variant-numeric: tabular-nums; }

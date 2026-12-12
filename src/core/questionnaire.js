@@ -9,9 +9,11 @@
 //   spent,        // only for typed-in services that track spend
 // }
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.Questionnaire = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('../i18n'));
+  else root.Questionnaire = factory(root.I18n);
+})(typeof self !== 'undefined' ? self : this, function (I18n) {
+  const T = (s, v) => I18n.T(s, v);
+  const N = (s) => s;
   const DAY = 864e5;
   const ymd = (d) => d.toISOString().slice(0, 10);
   const dayBefore = (s) => ymd(new Date(new Date(s + 'T12:00:00Z').getTime() - DAY));
@@ -20,11 +22,11 @@
     return Number.isFinite(v) && v > 0 ? v : null;
   };
 
-  const LABELS = { free: 'Free credits', bought: 'Bought credits' };
+  const LABELS = { free: N('Free credits'), bought: N('Bought credits') };
 
   // Number the second and later credits of a kind, so each name is different.
   function labelFor(c, used) {
-    const base = (c.label && String(c.label).trim()) || LABELS[c.kind] || 'Credits';
+    const base = (c.label && String(c.label).trim()) || (LABELS[c.kind] ? T(LABELS[c.kind]) : T('Credits'));
     let name = base;
     for (let n = 2; used.has(name); n++) name = `${base} ${n}`;
     used.add(name);

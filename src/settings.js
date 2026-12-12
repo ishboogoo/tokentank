@@ -12,6 +12,7 @@ const DEFAULTS = {
   autoUpdate: true,
   firstRunDone: false,
   hideTipShown: false,
+  language: 'auto', // auto (the computer's language) | en | ja
   detail: 'standard', // minimal | standard | detailed (applies to new platforms)
   currency: { code: 'USD', rate: 1 },
   opacity: 0.94,

@@ -12,6 +12,7 @@
 //    For xAI you can instead read the prepaid balance from its API.
 
 const { activeGrants, ymd } = require('./periods');
+const { T } = require('../i18n');
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -43,7 +44,7 @@ function drainGrants(grants, result, now) {
   const pool = grants
     .map((g, i) => ({
       i,
-      label: g.label || 'Credit',
+      label: g.label || T('Credit'),
       amount: Number(g.amount),
       total: Number(g.total ?? g.amount) || Number(g.amount),
       left: Number(g.amount),
