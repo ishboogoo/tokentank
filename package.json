@@ -14,7 +14,7 @@
     "demo": "electron . --demo",
     "test": "node --test \"test/**/*.test.js\"",
     "dist": "electron-builder --win nsis portable --x64 --publish never",
-    "dist:mac": "electron-builder --mac",
+    "dist:mac": "electron-builder --mac dmg zip --arm64 --x64 --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false",
     "dist:zip": "electron-builder --win zip --x64 --publish never",
     "release": "electron-builder --win nsis portable --x64 --publish always"
   },
@@ -41,11 +41,28 @@
     },
     "mac": {
       "target": [
-        "dmg"
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
       ],
       "icon": "assets/icon.png",
       "category": "public.app-category.developer-tools",
-      "artifactName": "Tokentank-${version}.${ext}"
+      "artifactName": "Tokentank-${version}-${arch}.${ext}",
+      "darkModeSupport": true,
+      "extendInfo": {
+        "LSUIElement": true
+      }
     },
     "nsis": {
       "oneClick": false,
@@ -99,6 +116,7 @@
     "openrouter",
     "deepseek",
     "electron",
-    "windows"
+    "windows",
+    "macos"
   ]
 }

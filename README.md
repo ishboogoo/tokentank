@@ -85,7 +85,12 @@ Because the cost data can arrive up to a day late, the widget can trail the bill
 
 Until releases are code-signed, Windows SmartScreen may say "Windows protected your PC" the first time. Click **More info › Run anyway**. Signing is being set up through SignPath Foundation: see the [code signing policy](CODE_SIGNING_POLICY.md).
 
-**macOS:** a `.dmg` is built too, but it isn't signed or notarized yet, so macOS will block it by default and it can't update itself.
+**macOS (preview, macOS 12 or newer):** download `Tokentank-x.y.z-arm64.dmg` for Apple Silicon (M1 and later) or `Tokentank-x.y.z-x64.dmg` for Intel Macs, open it and drag Tokentank to Applications. Tokentank lives in the menu bar, not the Dock. The Mac build isn't notarized by Apple yet, so the first time:
+
+1. Open Tokentank. macOS says it can't verify the app; click **Done**.
+2. Open **System Settings › Privacy & Security**, scroll down and click **Open Anyway** next to Tokentank, then confirm.
+
+The Mac build tells you when a new version is out, but you download it yourself for now. macOS may ask once to let Tokentank use its Keychain item, where your keys are kept: choose **Always Allow**.
 
 ## Privacy
 
@@ -149,7 +154,7 @@ Want another service? See [CONTRIBUTING.md](CONTRIBUTING.md) › Add a new platf
 - **Signed Windows releases**, so SmartScreen stops warning ([#2](https://github.com/ishboogoo/tokentank/issues/2), SignPath's free signing for open source).
 - **Install with winget** ([#16](https://github.com/ishboogoo/tokentank/issues/16)).
 - **Credit splits for OpenAI** like Claude's, once its cost data allows it ([#14](https://github.com/ishboogoo/tokentank/issues/14)).
-- **macOS menu-bar build**, signed and notarized.
+- **Signed and notarized macOS build** that updates itself, and a Homebrew cask.
 - **More services** as they publish usage or balance APIs: Mistral, Groq, Perplexity, Gemini, Cohere.
 - **More interface languages** after English and Japanese. See [docs/i18n.md](docs/i18n.md) to add one.
 - **Budgets across services**: one monthly cap for everything.

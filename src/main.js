@@ -12,6 +12,7 @@ const budgets = require('./core/budgets');
 const report = require('./core/report');
 const { writeXlsx } = require('./core/xlsx');
 const { fitHeight } = require('./core/windowfit');
+const { updatePath } = require('./core/updatepath');
 const I18n = require('./i18n');
 const { T } = I18n;
 
@@ -88,6 +89,7 @@ function createWindow() {
     alwaysOnTop: s.alwaysOnTop,
     show: false,
     backgroundColor: '#00000000',
+    hasShadow: process.platform !== 'darwin', // a shadow would outline the see-through window on macOS
     title: 'Tokentank',
     icon: iconImage(),
     webPreferences: {
@@ -98,6 +100,7 @@ function createWindow() {
     },
   });
   if (s.alwaysOnTop) win.setAlwaysOnTop(true, 'floating');
+  followSpaces(s.alwaysOnTop);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   // First launch: show and focus the window so a newcomer sees it. Later launches
   // appear quietly without stealing focus from what you're doing.
@@ -184,9 +187,17 @@ function createTray() {
   tray.on('click', () => (win.isVisible() ? win.hide() : showWindow()));
 }
 
+// macOS: while "Always on top" is on, keep the widget on every desktop (Space)
+// and above full-screen apps, as it stays above everything on Windows.
+function followSpaces(on) {
+  if (process.platform !== 'darwin' || !win) return;
+  win.setVisibleOnAllWorkspaces(!!on, { visibleOnFullScreen: !!on, skipTransformProcessType: true });
+}
+
 function setOnTop(on) {
   store.patch({ alwaysOnTop: on });
   win.setAlwaysOnTop(on, 'floating');
+  followSpaces(on);
   send('settings', publicSettings());
 }
 
@@ -387,9 +398,11 @@ async function checkLatestRelease() {
 }
 function canAutoUpdate() {
   // Only the installed build carries app-update.yml; the zip and portable builds don't.
+  // A Mac build installs updates itself only when it is Developer ID signed.
   const fs = require('fs');
   const hasFeed = app.isPackaged && fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'));
-  return hasFeed && !DEMO && !IS_PORTABLE && (process.platform === 'win32' || process.platform === 'darwin');
+  const macSigned = Boolean(require('../package.json').macSigned);
+  return updatePath({ platform: process.platform, packaged: app.isPackaged, hasFeed, demo: DEMO, portable: IS_PORTABLE, macSigned }) === 'self';
 }
 let updater = null;
 function getUpdater() {
@@ -467,6 +480,7 @@ function registerIpc() {
     const s = store.get();
     if (s.language !== cur.language) { applyLanguage(); buildTrayMenu(); updateTrayTooltip(); }
     win.setAlwaysOnTop(!!s.alwaysOnTop, 'floating');
+    followSpaces(s.alwaysOnTop);
     applyLoginItem();
     schedule();
     // Opening or closing a row is only layout, so it doesn't redraw the gauges.

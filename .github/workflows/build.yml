@@ -198,9 +198,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # Apple Silicon and Intel builds, ad-hoc signed (no Apple Developer ID yet):
+      # macOS lets people open them through System Settings › Privacy & Security ›
+      # Open Anyway, but they can't install updates themselves, so the app only
+      # offers a download link for new versions.
       - name: Build (and add to the draft release) for macOS
         if: runner.os == 'macOS'
-        run: npx electron-builder --mac dmg zip --publish ${{ inputs.publish && 'always' || 'never' }}
+        run: npx electron-builder --mac dmg zip --arm64 --x64 -c.mac.identity=- -c.mac.hardenedRuntime=false --publish ${{ inputs.publish && 'always' || 'never' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
