@@ -8,6 +8,9 @@
 #    CODE_SIGNING_POLICY.md and .signpath/README.md). Each signing waits for a
 #    maintainer to approve it in SignPath. Left unticked, the build is unsigned,
 #    exactly as before.
+#  - Tick "Sign and notarize macOS files" once the Apple Developer ID secrets are
+#    set (see docs/macos-signing.md). Left unticked, the Mac build is ad-hoc
+#    signed: people open it once through Privacy & Security and update by download.
 name: Build
 
 # Releases are made from a draft (see CONTRIBUTING.md), so publishing one,
@@ -21,6 +24,10 @@ on:
         default: false
       sign:
         description: Sign Windows files with SignPath (approve each request in SignPath)
+        type: boolean
+        default: false
+      sign_mac:
+        description: Sign and notarize macOS files with your Apple Developer ID
         type: boolean
         default: false
 
@@ -203,11 +210,68 @@ jobs:
       # Open Anyway, but they can't install updates themselves, so the app only
       # offers a download link for new versions.
       - name: Build (and add to the draft release) for macOS
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !inputs.sign_mac
         run: npx electron-builder --mac dmg zip --arm64 --x64 -c.mac.identity=- -c.mac.hardenedRuntime=false --publish ${{ inputs.publish && 'always' || 'never' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      # ---- Signed macOS build: only when "Sign and notarize macOS files" is ticked ----
+      # Signs with the Developer ID Application certificate, turns on the hardened
+      # runtime, has Apple notarize the app, and marks the build as signed so the
+      # app installs its own updates. See docs/macos-signing.md for the secrets.
+      - name: Check the Apple signing settings
+        if: runner.os == 'macOS' && inputs.sign_mac
+        shell: bash
+        env:
+          P12: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          P12_PASS: ${{ secrets.MAC_CERT_PASSWORD }}
+          API_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          missing=""
+          [ -n "$P12" ] || missing="$missing MAC_CERT_P12_BASE64,"
+          [ -n "$P12_PASS" ] || missing="$missing MAC_CERT_PASSWORD,"
+          [ -n "$API_KEY" ] || missing="$missing APPLE_API_KEY_P8,"
+          [ -n "$API_KEY_ID" ] || missing="$missing APPLE_API_KEY_ID,"
+          [ -n "$API_ISSUER" ] || missing="$missing APPLE_API_ISSUER,"
+          if [ -n "$missing" ]; then
+            echo "::error::Mac signing needs these repository secrets:${missing%,}. See docs/macos-signing.md."
+            exit 1
+          fi
+
+      - name: Build, sign and notarize (and add to the draft release) for macOS
+        if: runner.os == 'macOS' && inputs.sign_mac
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          export APPLE_API_KEY="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+          printf '%s' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY"
+          npx electron-builder --mac dmg zip --arm64 --x64 \
+            -c.mac.hardenedRuntime=true \
+            -c.mac.entitlements=build/entitlements.mac.plist \
+            -c.mac.entitlementsInherit=build/entitlements.mac.plist \
+            -c.forceCodeSigning=true \
+            -c.extraMetadata.macSigned=true \
+            --publish ${{ inputs.publish && 'always' || 'never' }}
+          rm -f "$APPLE_API_KEY"
+
+      - name: Check the Mac apps are signed and notarized
+        if: runner.os == 'macOS' && inputs.sign_mac
+        shell: bash
+        run: |
+          for app in dist/mac-arm64/Tokentank.app dist/mac/Tokentank.app; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+            spctl --assess --type execute --verbose=2 "$app"
+            xcrun stapler validate "$app"
+          done
 
       - uses: actions/upload-artifact@v4
         with:

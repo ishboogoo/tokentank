@@ -10,7 +10,9 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 - `Tokentank-Setup-x.y.z.exe`, the installer.
 - `Tokentank-x.y.z-portable.exe`, the portable build.
 
-Only files built from this repository's own source are signed. Electron's own runtime files that ship inside the app (for example its DLLs) are upstream code and are left as they are. macOS builds are not signed.
+Only files built from this repository's own source are signed. Electron's own runtime files that ship inside the app (for example its DLLs) are upstream code and are left as they are.
+
+**macOS:** Mac builds are ad-hoc signed for now (no Apple Developer ID), so they are not covered by this policy. The workflow is ready to sign and notarize them with an Apple Developer ID once one is set up: see [docs/macos-signing.md](docs/macos-signing.md).
 
 ## How signed files are made
 

@@ -19,3 +19,7 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+
+# signing material, never commit
+*.p8
+*.p12
