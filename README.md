@@ -16,6 +16,8 @@
 </p>
 <p align="center"><a href="CODE_SIGNING_POLICY.md">Code signing policy</a> · <a href="#privacy">Privacy</a></p>
 
+<p align="center"><img src="docs/screenshots/demo.gif" width="388" alt="Tokentank with sample data: opening Claude's spend toward its limit, the 30-day history, the alert settings, then collapsing to one line"></p>
+
 ![Tokentank, dark](docs/screenshots/widget-dark.png) ![Tokentank, light](docs/screenshots/widget-light-expanded.png)
 
 ## Why
