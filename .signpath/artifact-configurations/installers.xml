@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration "installers" (paste into the SignPath project with the slug "installers").
+  Signs the two files people download: the installer and the portable build.
+  They are built from the already-signed app folder. The workflow passes
+  productVersion, read from the installer itself.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="productVersion" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="Tokentank-Setup-*.exe" product-name="Tokentank" product-version="${productVersion}">
+      <authenticode-sign />
+    </pe-file>
+    <pe-file path="Tokentank-*-portable.exe" product-name="Tokentank" product-version="${productVersion}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

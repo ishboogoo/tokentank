@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration "app" (paste into the SignPath project with the slug "app").
+  Signs Tokentank.exe inside the unpacked app folder (dist/win-unpacked) that
+  the Build workflow uploads as a zip. Everything else in the folder (Electron's
+  own DLLs and helpers) is upstream code and stays as it is.
+  The workflow passes productVersion, read from Tokentank.exe itself.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="productVersion" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="Tokentank.exe" product-name="Tokentank" product-version="${productVersion}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

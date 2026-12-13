@@ -63,4 +63,5 @@ Interface text is written in English in the code, wrapped in `T('…')` (or `N('
 
 1. Bump `version` in `package.json` and merge to `main`.
 2. In **Actions › Build › Run workflow**, tick **Make a draft release** and run it. Windows and macOS builds are added to a draft release for that version.
-3. Release notes come from `.github/release-notes/<version>.md` if it exists. Open the draft under **Releases**, check the files and notes, then press **Publish release**. Publishing creates the tag, and installed copies update from it.
+   - Once SignPath signing is set up, also tick **Sign Windows files**. The run then waits twice for an approver to approve the signing request in SignPath (the app first, then the installer and portable file), up to an hour each. See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) and [.signpath/README.md](.signpath/README.md).
+3. Release notes come from `.github/release-notes/<version>.md` if it exists. End them with a link to the [Code signing policy](CODE_SIGNING_POLICY.md). Open the draft under **Releases**, check the files and notes, then press **Publish release**. Publishing creates the tag, and installed copies update from it.

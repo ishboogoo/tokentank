@@ -14,6 +14,7 @@
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-lightgrey"></a>
   <a href="https://github.com/ishboogoo/tokentank/discussions"><img alt="Discussions" src="https://img.shields.io/github/discussions/ishboogoo/tokentank?color=lightgrey"></a>
 </p>
+<p align="center"><a href="CODE_SIGNING_POLICY.md">Code signing policy</a> · <a href="#privacy">Privacy</a></p>
 
 ![Tokentank, dark](docs/screenshots/widget-dark.png) ![Tokentank, light](docs/screenshots/widget-light-expanded.png)
 
@@ -80,7 +81,7 @@ Because the cost data can arrive up to a day late, the widget can trail the bill
 
 **Updates:** the installed app checks GitHub Releases, downloads new versions in the background and shows **Restart to update**. You can also press **Check for updates** in Settings › About or the tray menu.
 
-Until releases are code-signed, Windows SmartScreen may say "Windows protected your PC" the first time. Click **More info › Run anyway**.
+Until releases are code-signed, Windows SmartScreen may say "Windows protected your PC" the first time. Click **More info › Run anyway**. Signing is being set up through SignPath Foundation: see the [code signing policy](CODE_SIGNING_POLICY.md).
 
 **macOS:** a `.dmg` is built too, but it isn't signed or notarized yet, so macOS will block it by default and it can't update itself.
 

@@ -4,6 +4,10 @@
 #  - Run by hand from the Actions tab: builds and uploads the files as artifacts.
 #    Tick "Make a draft release" to also put them in a draft GitHub Release for the
 #    version in package.json. Check it, then press Publish release: that creates the tag.
+#  - Tick "Sign Windows files" to have SignPath sign the Windows files (see
+#    CODE_SIGNING_POLICY.md and .signpath/README.md). Each signing waits for a
+#    maintainer to approve it in SignPath. Left unticked, the build is unsigned,
+#    exactly as before.
 name: Build
 
 # Releases are made from a draft (see CONTRIBUTING.md), so publishing one,
@@ -13,6 +17,10 @@ on:
     inputs:
       publish:
         description: Make a draft release for the version in package.json
+        type: boolean
+        default: false
+      sign:
+        description: Sign Windows files with SignPath (approve each request in SignPath)
         type: boolean
         default: false
 
@@ -51,8 +59,142 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build (and add to the draft release) for Windows
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !inputs.sign
         run: npx electron-builder --win nsis portable --x64 --publish ${{ inputs.publish && 'always' || 'never' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # ---- Signed Windows build: only when "Sign Windows files" is ticked ----
+      # 1. Build the app folder and have SignPath sign Tokentank.exe in it.
+      # 2. Build the installer and portable file from that signed folder, so the
+      #    installed app is signed too, and have SignPath sign those two files.
+      # 3. Signing changes the files, so update latest.yml and the block map
+      #    that installed copies use to check and download updates.
+      - name: Check the SignPath settings
+        if: runner.os == 'Windows' && inputs.sign
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+        run: |
+          missing=""
+          [ -n "$TOKEN" ] || missing="$missing secret SIGNPATH_API_TOKEN,"
+          [ -n "$ORG" ] || missing="$missing variable SIGNPATH_ORGANIZATION_ID,"
+          [ -n "$PROJECT" ] || missing="$missing variable SIGNPATH_PROJECT_SLUG,"
+          [ -n "$POLICY" ] || missing="$missing variable SIGNPATH_SIGNING_POLICY_SLUG,"
+          if [ -n "$missing" ]; then
+            echo "::error::Signing needs these repository settings:${missing%,}. See .signpath/README.md."
+            exit 1
+          fi
+
+      - name: Build the Windows app folder
+        if: runner.os == 'Windows' && inputs.sign
+        run: npx electron-builder --win dir --x64 --publish never
+
+      - name: Read the app's version as Windows shows it
+        id: app-version
+        if: runner.os == 'Windows' && inputs.sign
+        shell: pwsh
+        run: |
+          $v = (Get-Item dist/win-unpacked/Tokentank.exe).VersionInfo.ProductVersion
+          if (-not $v) { throw "Tokentank.exe has no product version" }
+          "value=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Upload the unsigned app folder for SignPath
+        id: unsigned-app
+        if: runner.os == 'Windows' && inputs.sign
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-app
+          path: dist/win-unpacked/
+          if-no-files-found: error
+
+      - name: Sign Tokentank.exe (approve it in SignPath)
+        if: runner.os == 'Windows' && inputs.sign
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: app
+          github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
+          parameters: |
+            productVersion: ${{ toJSON(steps.app-version.outputs.value) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-app
+
+      - name: Build the installer and portable file from the signed app
+        if: runner.os == 'Windows' && inputs.sign
+        shell: bash
+        run: |
+          rm -f dist/*.exe dist/*.blockmap dist/latest.yml
+          npx electron-builder --win nsis portable --x64 --prepackaged signed-app --publish never
+
+      - name: Read the installer's version as Windows shows it
+        id: installer-version
+        if: runner.os == 'Windows' && inputs.sign
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem dist/*.exe
+          $versions = $files | ForEach-Object { $_.VersionInfo.ProductVersion } | Sort-Object -Unique
+          if (@($versions).Count -ne 1) { throw "The Windows files disagree on their version: $($versions -join ', ')" }
+          "value=$versions" >> $env:GITHUB_OUTPUT
+
+      - name: Upload the unsigned installer and portable file for SignPath
+        id: unsigned-installers
+        if: runner.os == 'Windows' && inputs.sign
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-installers
+          path: |
+            dist/Tokentank-Setup-*.exe
+            dist/Tokentank-*-portable.exe
+          if-no-files-found: error
+
+      - name: Sign the installer and portable file (approve it in SignPath)
+        if: runner.os == 'Windows' && inputs.sign
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: installers
+          github-artifact-id: ${{ steps.unsigned-installers.outputs.artifact-id }}
+          parameters: |
+            productVersion: ${{ toJSON(steps.installer-version.outputs.value) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-installers
+
+      - name: Put the signed files in place and update latest.yml to match
+        if: runner.os == 'Windows' && inputs.sign
+        shell: bash
+        run: |
+          cp -f signed-installers/*.exe dist/
+          node scripts/refresh-update-info.js dist
+
+      - name: Check every Windows file carries a valid signature
+        if: runner.os == 'Windows' && inputs.sign
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem dist/*.exe) + @(Get-Item signed-app/Tokentank.exe)
+          foreach ($f in $files) {
+            $s = Get-AuthenticodeSignature $f.FullName
+            Write-Host "$($f.Name): $($s.Status) ($($s.SignerCertificate.Subject))"
+            if ($s.Status -ne 'Valid') { throw "$($f.Name) is not validly signed" }
+          }
+
+      - name: Add the signed Windows files to the draft release
+        if: runner.os == 'Windows' && inputs.sign && inputs.publish
+        shell: bash
+        run: |
+          v="v$(node -p "require('./package.json').version")"
+          gh release upload "$v" dist/Tokentank-Setup-*.exe dist/Tokentank-Setup-*.exe.blockmap dist/Tokentank-*-portable.exe dist/latest.yml --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
