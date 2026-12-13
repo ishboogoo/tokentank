@@ -15,6 +15,8 @@
   <a href="https://github.com/ishboogoo/tokentank/discussions"><img alt="Discussions" src="https://img.shields.io/github/discussions/ishboogoo/tokentank?color=lightgrey"></a>
 </p>
 
+<p align="center"><img src="docs/screenshots/demo.gif" width="388" alt="Tokentank with sample data: opening Claude's spend toward its limit, the 30-day history, the alert settings, then collapsing to one line"></p>
+
 ![Tokentank, dark](docs/screenshots/widget-dark.png) ![Tokentank, light](docs/screenshots/widget-light-expanded.png)
 
 ## Why
